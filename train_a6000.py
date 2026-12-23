@@ -367,11 +367,16 @@ class PretrainStreamDataset(IterableDataset):
         self.epochs = epochs
 
     def __iter__(self):
+        worker_info = torch.utils.data.get_worker_info()
+        w_id = worker_info.id if worker_info is not None else 0
+        w_num = worker_info.num_workers if worker_info is not None else 1
         buf: List[int] = []
         need = self.seq_len + 1
         for _ in range(self.epochs):
             with open(self.jsonl_path, "r", encoding="utf-8", errors="ignore") as f:
-                for line in f:
+                for line_idx, line in enumerate(f):
+                    if w_num > 1 and (line_idx % w_num) != w_id:
+                        continue
                     line = line.strip()
                     if not line:
                         continue
@@ -403,10 +408,15 @@ class SFTStreamDataset(IterableDataset):
         self.epochs = epochs
 
     def __iter__(self):
+        worker_info = torch.utils.data.get_worker_info()
+        w_id = worker_info.id if worker_info is not None else 0
+        w_num = worker_info.num_workers if worker_info is not None else 1
         nl_ids = self.tokenizer.encode("\n").ids
         for _ in range(self.epochs):
             with open(self.jsonl_path, "r", encoding="utf-8", errors="ignore") as f:
-                for line in f:
+                for line_idx, line in enumerate(f):
+                    if w_num > 1 and (line_idx % w_num) != w_id:
+                        continue
                     line = line.strip()
                     if not line:
                         continue
@@ -499,18 +509,23 @@ def run_train_stage(
     save_every: int,
     log_every: int,
     resume_from: Optional[Path] = None,
+    use_compile: bool = False,
+    num_workers: int = 2,
 ):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model.to(device)
+    raw_model = model.to(device)
     torch.set_float32_matmul_precision("high")
+    if device.type == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
 
     use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
     amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
     scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda" and not use_bf16))
 
     # Weight decay only on 2D matrices (W_Q/K/V/O, SwiGLU, Emb), NOT on 1D RMSNorm weights
-    decay_p = [p for n, p in model.named_parameters() if p.requires_grad and p.ndim >= 2]
-    nodecay_p = [p for n, p in model.named_parameters() if p.requires_grad and p.ndim < 2]
+    decay_p = [p for n, p in raw_model.named_parameters() if p.requires_grad and p.ndim >= 2]
+    nodecay_p = [p for n, p in raw_model.named_parameters() if p.requires_grad and p.ndim < 2]
     optimizer = torch.optim.AdamW(
         [{"params": decay_p, "weight_decay": 0.1}, {"params": nodecay_p, "weight_decay": 0.0}],
         lr=lr, betas=(0.9, 0.95), fused=(device.type == "cuda"),
@@ -519,7 +534,7 @@ def run_train_stage(
     start_step = 0
     if resume_from and resume_from.exists():
         blob = torch.load(resume_from, map_location=device, weights_only=False)
-        model.load_state_dict(blob["model"])
+        raw_model.load_state_dict(blob["model"])
         if blob.get("stage") == stage and "optimizer" in blob:
             optimizer.load_state_dict(blob["optimizer"])
             start_step = int(blob.get("step", 0))
@@ -527,16 +542,25 @@ def run_train_stage(
         else:
             print(f"✅ 已加载预训练权重 {resume_from}，准备开启 {stage} 阶段！")
 
-    ds = (
-        PretrainStreamDataset(jsonl_path, tokenizer, model.cfg.max_seq_len, epochs=epochs)
-        if stage == "pretrain"
-        else SFTStreamDataset(jsonl_path, tokenizer, model.cfg.max_seq_len, epochs=epochs)
-    )
-    loader = DataLoader(ds, batch_size=batch_size, num_workers=0, pin_memory=(device.type == "cuda"))
+    train_model = raw_model
+    if use_compile and device.type == "cuda" and hasattr(torch, "compile"):
+        print("⚡ 正在启用 torch.compile 算子融合（第 1 步编译约需 20~40 秒，之后速度翻倍！）...")
+        train_model = torch.compile(raw_model)
 
-    tokens_per_step = batch_size * grad_accum * model.cfg.max_seq_len
-    print(f"\n🚀 启动 [{stage.upper()}] | 设备={torch.cuda.get_device_name(0) if device.type=='cuda' else 'CPU'} | 精度={amp_dtype}")
-    print(f"   参数量={model.num_parameters()/1e6:.2f}M | 每步={tokens_per_step:,} tokens | 目标步数={max_steps:,} | lr={lr}\n")
+    ds = (
+        PretrainStreamDataset(jsonl_path, tokenizer, raw_model.cfg.max_seq_len, epochs=epochs)
+        if stage == "pretrain"
+        else SFTStreamDataset(jsonl_path, tokenizer, raw_model.cfg.max_seq_len, epochs=epochs)
+    )
+    eff_workers = 0 if os.name == "nt" else max(0, num_workers)
+    loader_kwargs = dict(batch_size=batch_size, num_workers=eff_workers, pin_memory=(device.type == "cuda"))
+    if eff_workers > 0:
+        loader_kwargs["prefetch_factor"] = 4
+    loader = DataLoader(ds, **loader_kwargs)
+
+    tokens_per_step = batch_size * grad_accum * raw_model.cfg.max_seq_len
+    print(f"\n🚀 启动 [{stage.upper()}] | 设备={torch.cuda.get_device_name(0) if device.type=='cuda' else 'CPU'} | 精度={amp_dtype} | compile={use_compile} | workers={eff_workers}")
+    print(f"   参数量={raw_model.num_parameters()/1e6:.2f}M | 每步={tokens_per_step:,} tokens | 目标步数={max_steps:,} | lr={lr}\n")
 
     ckpt_latest = save_dir / f"{stage}_latest.pt"
     step = start_step
@@ -545,7 +569,7 @@ def run_train_stage(
     t0 = time.perf_counter()
     tokens_since_log = 0
 
-    model.train()
+    train_model.train()
     optimizer.zero_grad(set_to_none=True)
 
     for xb, yb in loader:
@@ -555,7 +579,7 @@ def run_train_stage(
         yb = yb.to(device, non_blocking=True)
 
         with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(device.type == "cuda")):
-            _, loss, _ = model(xb, yb)
+            _, loss, _ = train_model(xb, yb)
             loss_scaled = loss / grad_accum
 
         if scaler.is_enabled():
@@ -583,11 +607,11 @@ def run_train_stage(
 
         if scaler.is_enabled():
             scaler.unscale_(optimizer)
-            grad_norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0).item())
+            grad_norm = float(torch.nn.utils.clip_grad_norm_(raw_model.parameters(), 1.0).item())
             scaler.step(optimizer)
             scaler.update()
         else:
-            grad_norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0).item())
+            grad_norm = float(torch.nn.utils.clip_grad_norm_(raw_model.parameters(), 1.0).item())
             optimizer.step()
         optimizer.zero_grad(set_to_none=True)
 
@@ -607,11 +631,11 @@ def run_train_stage(
             tokens_since_log = 0
 
         if step % save_every == 0 or step == max_steps:
-            save_ckpt(ckpt_latest, model, optimizer, step, stage)
-            sample_preview(model, tokenizer, stage)
-            model.train()
+            save_ckpt(ckpt_latest, raw_model, optimizer, step, stage)
+            sample_preview(raw_model, tokenizer, stage)
+            train_model.train()
 
-    save_ckpt(save_dir / f"{stage}_final.pt", model, optimizer, step, stage)
+    save_ckpt(save_dir / f"{stage}_final.pt", raw_model, optimizer, step, stage)
     print(f"🎉 [{stage.upper()}] 完成！最终权重保存在: {save_dir / f'{stage}_final.pt'}")
 
 
@@ -665,6 +689,8 @@ def main():
     p.add_argument("--save_every", type=int, default=500)
     p.add_argument("--log_every", type=int, default=20)
     p.add_argument("--resume", default=None)
+    p.add_argument("--compile", action="store_true", help="Enable torch.compile kernel fusion for ~2x speedup on Ampere/Blackwell")
+    p.add_argument("--num_workers", type=int, default=4, help="DataLoader background CPU prefetch workers")
     p.add_argument("--smoke_test", action="store_true", help="Run a 5-step local smoke test with synthetic JSONL")
     args = p.parse_args()
 
@@ -711,6 +737,7 @@ def main():
             max_steps=args.max_steps, epochs=args.epochs,
             save_every=args.save_every, log_every=args.log_every,
             resume_from=resume_p if resume_p.exists() else None,
+            use_compile=args.compile, num_workers=args.num_workers,
         )
     elif args.stage == "sft":
         sft_path = ensure_dataset_file(args.repo_id, args.sft_file, data_dir)
@@ -722,6 +749,7 @@ def main():
             max_steps=args.max_steps, epochs=args.epochs,
             save_every=args.save_every, log_every=args.log_every,
             resume_from=resume_p if resume_p.exists() else None,
+            use_compile=args.compile, num_workers=args.num_workers,
         )
     elif args.stage == "chat":
         ckpt = Path(args.resume) if args.resume else (save_dir / "sft_final.pt")
