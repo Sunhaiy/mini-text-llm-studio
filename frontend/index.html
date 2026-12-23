@@ -1,0 +1,2563 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>纯文字小模型 Mini-GPT · RTX 4060 真实训练画布</title>
+  <script src="/tailwindcss.min.js"></script>
+  <style>
+    /* Clean Neutral Theme Tokens matching the exact visual look of our interactive canvas */
+    :root {
+      --background: #141416;
+      --card: #1c1c20;
+      --content: #242429;
+      --border: #32323a;
+      --foreground: #f4f4f6;
+      --muted-foreground: #a1a1aa;
+      --code-foreground: #d4d4d8;
+      --primary: #3b82f6;
+      --primary-foreground: #ffffff;
+      --chart-1: #60a5fa;
+      --chart-2: #34d399;
+      --chart-3: #f59e0b;
+      --chart-4: #a78bfa;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+    }
+    html.light {
+      --background: #f6f7f9;
+      --card: #ffffff;
+      --content: #f1f3f6;
+      --border: #dfe3ea;
+      --foreground: #18181b;
+      --muted-foreground: #64748b;
+      --code-foreground: #1e293b;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --chart-1: #2563eb;
+      --chart-2: #059669;
+      --chart-3: #d97706;
+      --chart-4: #7c3aed;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+    }
+    #viewport.panning, .node-header { user-select: none; }
+    #viewport {
+      position: relative;
+      width: 100%;
+      height: calc(100vh - 92px);
+      overflow: hidden;
+      background-color: var(--background);
+      background-image: radial-gradient(var(--border) 1px, transparent 1px);
+      background-size: 24px 24px;
+      cursor: grab;
+    }
+    .relay-bar {
+      height: 38px;
+      padding: 0 12px;
+      background: var(--content);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      white-space: nowrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+    }
+    .relay-chip {
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      cursor: pointer;
+      transition: border-color 0.12s ease;
+    }
+    .relay-chip:hover { border-color: var(--primary); }
+    .matmul-pill {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      padding: 5px 8px;
+      border-radius: 8px;
+      background: var(--content);
+      border: 1px solid var(--border);
+      line-height: 1.5;
+    }
+    .dim-cancel {
+      color: var(--warning);
+      font-weight: 800;
+      text-decoration: underline;
+    }
+    .badge-param {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--warning);
+      background: color-mix(in srgb, var(--warning) 14%, var(--content));
+      color: var(--warning);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .badge-param.frozen {
+      border-color: var(--chart-1);
+      background: color-mix(in srgb, var(--chart-1) 14%, var(--content));
+      color: var(--chart-1);
+    }
+    .badge-act {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--success);
+      background: color-mix(in srgb, var(--success) 14%, var(--content));
+      color: var(--success);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .op-stamp {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+      border: 1px solid var(--chart-4);
+      background: color-mix(in srgb, var(--chart-4) 16%, var(--content));
+      color: var(--chart-4);
+      white-space: nowrap;
+    }
+    .op-stamp.softmax {
+      border-color: var(--success);
+      background: color-mix(in srgb, var(--success) 16%, var(--content));
+      color: var(--success);
+    }
+    .op-stamp.mask {
+      border-color: var(--error);
+      background: color-mix(in srgb, var(--error) 15%, var(--content));
+      color: var(--error);
+    }
+    #viewport.panning { cursor: grabbing; }
+    #world {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+    #wireSvg {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 5200px;
+      height: 3600px;
+      pointer-events: none;
+      overflow: visible;
+    }
+    .zone-tag {
+      position: absolute;
+      top: -30px;
+      padding: 2px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      border: 1px dashed var(--border);
+      background: var(--content);
+      color: var(--muted-foreground);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .node-card {
+      position: absolute;
+      background: var(--card);
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+      display: flex;
+      flex-direction: column;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .node-card.selected {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 28%, transparent);
+    }
+    .node-card.pulse-fwd {
+      border-color: var(--success);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 34%, transparent);
+    }
+    .node-card.pulse-bwd {
+      border-color: var(--warning);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 36%, transparent);
+    }
+    .node-header {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      border-radius: 12px 12px 0 0;
+      cursor: move;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--content);
+    }
+    .node-body {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .shape-tag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      padding: 1px 7px;
+      border-radius: 6px;
+      background: var(--background);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .mini-btn {
+      font-size: 12px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--content);
+      color: var(--foreground);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+    .mini-btn:hover:not(:disabled) { border-color: var(--primary); }
+    .mini-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .mini-btn.active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+      font-weight: 600;
+    }
+    .n-cell {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      text-align: center;
+      padding: 2px 1px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--content);
+    }
+    .m-cell {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      min-width: 48px;
+      height: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--content);
+      cursor: pointer;
+      transition: transform 0.1s ease;
+    }
+    .m-cell:hover { transform: scale(1.06); }
+    .math-card {
+      font-family: ui-serif, Georgia, Cambria, serif;
+      background: var(--content);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13px;
+      line-height: 1.65;
+      user-select: text;
+    }
+    .code-pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.55;
+      background: var(--content);
+      color: var(--code-foreground);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      overflow-x: auto;
+      white-space: pre;
+      user-select: text;
+    }
+    @keyframes dashFlow { to { stroke-dashoffset: -28; } }
+    .wire-flow { stroke-dasharray: 8 6; animation: dashFlow 0.7s linear infinite; }
+    @keyframes dashFlowRev { to { stroke-dashoffset: 28; } }
+    .wire-flow-rev { stroke-dasharray: 8 6; animation: dashFlowRev 0.65s linear infinite; }
+    #inspectorDrawer {
+      position: fixed;
+      top: 92px;
+      right: 0;
+      width: min(580px, 96vw);
+      height: calc(100vh - 92px);
+      background: var(--card);
+      border-left: 1.5px solid var(--border);
+      box-shadow: -8px 0 32px rgba(0, 0, 0, 0.22);
+      z-index: 40;
+      transform: translateX(102%);
+      transition: transform 0.2s ease;
+      display: flex;
+      flex-direction: column;
+    }
+    #inspectorDrawer.open { transform: translateX(0); }
+    textarea, input[type="text"], input[type="number"], select { user-select: text; }
+    #toast {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: var(--card);
+      border: 1.5px solid var(--primary);
+      color: var(--foreground);
+      font-size: 12.5px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
+      z-index: 80;
+    }
+  </style>
+</head>
+<body>
+  <!-- ==================== TOP TOOLBAR (EXACT CLEAN STYLE) ==================== -->
+  <header class="h-[54px] px-3 bg-[var(--card)] border-b border-[var(--border)] flex items-center justify-between gap-2 overflow-x-auto whitespace-nowrap">
+    <div class="flex items-center gap-2 shrink-0">
+      <span class="px-2 py-0.5 rounded-md text-xs font-bold bg-[var(--primary)] text-[var(--primary-foreground)]">TEXT MINI-GPT</span>
+      <span class="px-2 py-0.5 rounded-full text-xs font-mono border border-[var(--border)] bg-[var(--content)] flex items-center gap-1.5">
+        <span id="gpuDot" class="w-2 h-2 rounded-full inline-block" style="background:var(--success)"></span>
+        <span id="gpuName">RTX 4060</span>
+      </span>
+      <span class="text-xs font-mono text-[var(--muted-foreground)] hidden lg:inline">语料 <strong id="topChars" class="text-[var(--foreground)]">0</strong>字 · 词表 <strong id="topVocab" class="text-[var(--foreground)]">0</strong> · 参数 <strong id="topParams" class="text-[var(--foreground)]">0</strong></span>
+    </div>
+
+    <!-- Zone Camera Jumps -->
+    <div class="flex items-center gap-1 shrink-0">
+      <button onclick="focusZone('embed')" class="mini-btn" style="border-color:var(--chart-1)">① 字→数字→向量</button>
+      <button onclick="focusZone('qkv')" class="mini-btn" style="border-color:var(--primary)">② 看清 W_Q/W_K/W_V</button>
+      <button onclick="focusZone('attn')" class="mini-btn" style="border-color:var(--chart-2)">③ 注意力算什么</button>
+      <button onclick="focusZone('out')" class="mini-btn" style="border-color:var(--warning)">④ 训练与生成</button>
+      <button onclick="fitView()" class="mini-btn">全览</button>
+      <button onclick="autoLayoutNodes(true, true)" class="mini-btn" title="自动拉开所有节点间距">📐 整理间距</button>
+    </div>
+
+    <!-- Train & Generate Controls -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="btnModeTrain" onclick="setRunMode('train')" class="mini-btn active">训练模式</button>
+      <button id="btnModeGen" onclick="setRunMode('generate')" class="mini-btn">生成模式</button>
+      <button id="btnStepTrain" onclick="startTraining(50)" class="px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">▶ 训 50 步</button>
+      <button id="btnBatchTrain" onclick="startTraining(300)" class="px-2.5 py-1 rounded-md text-xs font-semibold border border-[var(--success)] text-[var(--success)] bg-[var(--content)] cursor-pointer">⚡ 训 300 步</button>
+      <button id="btnStopTrain" onclick="stopTraining()" class="hidden px-2.5 py-1 rounded-md text-xs font-semibold border border-[var(--error)] text-[var(--error)] bg-[var(--content)] cursor-pointer">⏹ 停止训练</button>
+      <button id="btnGenGo" onclick="runGeneration()" class="hidden px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--success)] text-[var(--primary-foreground)] cursor-pointer">✨ 开始生成</button>
+      <button id="btnGenStop" onclick="stopGeneration()" class="hidden px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--error)] text-white cursor-pointer">⏹ 停止生成</button>
+      <button onclick="toggleTheme()" id="themeBtn" class="mini-btn" title="切换浅色/深色主题">☀️</button>
+      <button onclick="zoomBy(0.85)" class="mini-btn">−</button>
+      <span id="zoomLabel" class="text-xs font-mono w-10 text-center">80%</span>
+      <button onclick="zoomBy(1.18)" class="mini-btn">+</button>
+    </div>
+  </header>
+
+  <!-- ==================== LIVE MATRIX SHAPE RELAY BAR ==================== -->
+  <div class="relay-bar" id="relayBar">
+    <span id="globalParamStateBadge" class="badge-param">🔓 训练模式：W_* 权重形状固定，数值随反传改写</span>
+    <span class="badge-act">⚡ X/Q/K/V/Attn/H 随字数 T 动态伸缩</span>
+    <span class="text-[var(--muted-foreground)] font-sans">|</span>
+    <span id="relaySteps" class="flex items-center gap-1.5"></span>
+  </div>
+
+  <!-- ==================== INFINITE CANVAS ==================== -->
+  <div id="viewport">
+    <div id="world">
+      <svg id="wireSvg"></svg>
+
+      <!-- Zone Banners (auto-positioned horizontally by autoLayoutNodes) -->
+      <div id="zb0" class="zone-tag" style="left: 24px;">① 语料 &amp; Byte-BPE 分词 → 词嵌入 X &amp; RMSNorm①</div>
+      <div id="zb1" class="zone-tag" style="left: 1050px;">② 完整 8 列 W_Q/W_K/W_V → Q/K/V</div>
+      <div id="zb2" class="zone-tag" style="left: 1740px;">③ ✂ 拆成两组 4 列 → 双头独立算 → Concat 左右粘回 8 列</div>
+      <div id="zb3" class="zone-tag" style="left: 2940px;">④ SwiGLU FFN &amp; RMSNorm③ → Softmax② 猜词 → RTX 4060 训练 / 生成</div>
+
+      <!-- ==================== NODE 1: MODE-AWARE LEFT ENTRY (GEN: SINGLE INPUT | TRAIN: READ-ONLY SAMPLE) ==================== -->
+      <div id="node-text" class="node-card" style="left:24px; top:18px; width:360px;">
+        <div class="node-header" data-drag="node-text">
+          <span id="node1Title" class="font-bold text-xs" style="color:var(--chart-1)">1. 训练样本透视（只读） → Byte-BPE</span>
+          <span id="tagOneHot" class="shape-tag">BPE V=0</span>
+        </div>
+        <div class="node-body">
+          <!-- TRAIN MODE VIEW: NO INPUT BOX! Read-only excerpt auto-fed from Right-side Corpus (Node 8) -->
+          <div id="node1TrainView" class="space-y-2">
+            <div class="p-2 rounded-lg bg-[var(--content)] border border-[var(--warning)]/60 text-[11px] text-[var(--muted-foreground)] leading-relaxed">
+              📖 <strong>训练模式（无左侧输入框）：</strong><br/>
+              请从最右侧 <strong>节点 8</strong> 丢小说 / 语料进来！这里自动抽取语料里的片段，实时演示怎么分词流入右边矩阵。
+            </div>
+            <div class="space-y-1">
+              <div class="flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
+                <span>当前透视的语料切片：</span>
+                <div class="flex gap-1">
+                  <button onclick="pickNextTrainSample()" class="mini-btn">🎲 换一句</button>
+                  <button onclick="focusNode('node-loss')" class="mini-btn" style="border-color:var(--warning)">去右侧丢语料 →</button>
+                </div>
+              </div>
+              <div id="trainSampleReadout" class="p-2 rounded-lg bg-[var(--content)] border border-[var(--border)] font-mono text-xs font-bold text-[var(--foreground)] break-all">床前明月</div>
+            </div>
+          </div>
+
+          <!-- GENERATE MODE VIEW: CLEAN SINGLE INPUT BOX ONLY! -->
+          <div id="node1GenView" class="hidden space-y-2">
+            <div class="flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
+              <span><strong>输入开头文字</strong>（最右侧输出框会持续往后续写）：</span>
+              <button onclick="openCode('tokenizer')" class="mini-btn">BPE源码</button>
+            </div>
+            <textarea id="probeInput" rows="3" onpointerdown="event.stopPropagation()" oninput="debouncedProbe()"
+              onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();runGeneration();}"
+              placeholder="在这里输入小说开头或任意几句话，按回车或点下方按钮开始生成..."
+              class="w-full p-2.5 rounded-lg border-2 border-[var(--primary)] bg-[var(--content)] text-[var(--foreground)] font-mono text-sm leading-relaxed focus:outline-none">床前明月</textarea>
+            <div class="flex items-center gap-1.5">
+              <button id="btnGenLeftStart" onclick="runGeneration()" class="flex-1 py-1.5 px-3 rounded-lg text-xs font-bold bg-[var(--success)] text-[var(--primary-foreground)] cursor-pointer">✨ 开始持续生成 →</button>
+              <button id="btnGenLeftStop" onclick="stopGeneration()" class="hidden flex-1 py-1.5 px-3 rounded-lg text-xs font-bold bg-[var(--error)] text-white cursor-pointer">⏹ 点击停止生成</button>
+            </div>
+          </div>
+
+          <!-- Shared Live Token IDs -->
+          <div class="space-y-1 pt-1 border-t border-[var(--border)]">
+            <div class="flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
+              <span>Byte-Level BPE 分词编号（整数 ID）：</span>
+              <button onclick="openCode('tokenizer')" class="mini-btn">分词源码</button>
+            </div>
+            <div id="idChips" class="flex flex-wrap gap-1 pt-0.5"></div>
+          </div>
+
+          <!-- BPE merges (shown in train mode only) -->
+          <div id="bpeMergesWrap" class="space-y-1 pt-1 border-t border-[var(--border)]">
+            <div class="text-[11px] text-[var(--muted-foreground)]">BPE 已学到的高频词组（汉字单字自动收录 + 常见词合并）：</div>
+            <div id="bpeMergesBox" class="p-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] flex flex-wrap gap-1 max-h-[78px] overflow-y-auto"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== NODE 2: MODEL CONFIG & FULL EMBEDDING X ==================== -->
+      <div id="node-embed" class="node-card" style="left:446px; top:18px; width:426px;">
+        <div class="node-header" data-drag="node-embed">
+          <span class="font-bold text-xs" style="color:var(--chart-2)">2. 词表查表 W_tok[ids] → 完整字向量 X</span>
+          <span id="tagX" class="shape-tag">X [T × 8]</span>
+        </div>
+        <div class="node-body">
+          <div class="grid grid-cols-2 gap-1.5 text-xs">
+            <div>
+              <div class="text-[11px] text-[var(--muted-foreground)]">维度 d_model（选 8/16 全显）</div>
+              <select id="cfgDModel" onpointerdown="event.stopPropagation()" onchange="syncArchControls('node2')" class="w-full px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] font-mono text-xs">
+                <option value="8" selected>8 (100% 完整全显 ~6K参数)</option>
+                <option value="16">16 (100% 完整全显 ~15K参数)</option>
+                <option value="32">32 (100% 完整全显 ~42K参数)</option>
+                <option value="64">64 (小说实战推荐 ~250K参数)</option>
+                <option value="128">128 (大号小说 ~1M参数)</option>
+                <option value="256">256 (4060强力版 ~4M参数)</option>
+                <option value="512">512 (4060高配版 ~16M参数)</option>
+              </select>
+            </div>
+            <div>
+              <div class="text-[11px] text-[var(--muted-foreground)]">注意力头 n_heads</div>
+              <select id="cfgHeads" onpointerdown="event.stopPropagation()" onchange="syncArchControls('node2')" class="w-full px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] font-mono text-xs">
+                <option value="2" selected>2 头</option>
+                <option value="4">4 头</option>
+                <option value="8">8 头 (需维度≥16)</option>
+              </select>
+            </div>
+            <div>
+              <div class="text-[11px] text-[var(--muted-foreground)]">Transformer 层数</div>
+              <select id="cfgLayers" onpointerdown="event.stopPropagation()" onchange="syncArchControls('node2')" class="w-full px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] font-mono text-xs">
+                <option value="2" selected>2 层</option>
+                <option value="4">4 层</option>
+                <option value="6">6 层</option>
+                <option value="8">8 层</option>
+              </select>
+            </div>
+            <div>
+              <div class="text-[11px] text-[var(--muted-foreground)]">最大长度 max_seq_len</div>
+              <select id="cfgSeqLen" onpointerdown="event.stopPropagation()" onchange="syncArchControls('node2')" class="w-full px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] font-mono text-xs">
+                <option value="64">64</option>
+                <option value="128" selected>128</option>
+                <option value="256">256</option>
+                <option value="512">512</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <button onclick="initModel()" class="mini-btn active flex-1">🚀 按上方尺寸重建 GPU 权重</button>
+            <button onclick="openCode('model')" class="mini-btn">model.py</button>
+          </div>
+
+          <div id="archMiniInfo" class="text-[11px] font-mono text-[var(--muted-foreground)] p-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></div>
+
+          <div class="space-y-1 pt-1 border-t border-[var(--border)]">
+            <div id="embedRuleBox" class="matmul-pill"></div>
+            <div class="flex items-center justify-between pt-1">
+              <span id="xFullLabel" class="text-[11px] font-mono font-bold text-[var(--primary)]">完整矩阵 X = W_tok[ids]：</span>
+              <button onclick="openInspector('embed')" class="mini-btn">🔍 架构账本</button>
+            </div>
+            <div id="matXBox" class="space-y-0.5 overflow-x-auto pb-1"></div>
+          </div>
+
+          <!-- EXPLICIT RMSNorm #1 BEFORE ATTENTION! -->
+          <div class="space-y-1 pt-1.5 border-t border-dashed border-[var(--chart-4)]">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="op-stamp">📍 RMSNorm① (进 Q/K/V 前归一化!)</span>
+              <span class="text-[10.5px] font-mono text-[var(--muted-foreground)]">x / √(mean(x²)+ε) · γ</span>
+            </div>
+            <div id="rms1Box" class="text-[11px] font-mono text-[var(--muted-foreground)]"></div>
+            <div id="matXN1Box" class="space-y-0.5 overflow-x-auto pb-0.5"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== NODE 3A / 3B / 3C: 100% COMPLETE W_Q, W_K, W_V & Q, K, V ==================== -->
+      <div id="node-q" class="node-card" style="left:916px; top:16px; width:540px;">
+        <div class="node-header" data-drag="node-q">
+          <span class="font-bold text-xs" style="color:var(--chart-1)">3A. 完整 W_Q → 查询单 Q（我想找谁？）</span>
+          <span id="tagQ" class="shape-tag">[T×8]@[8×8]</span>
+        </div>
+        <div class="node-body">
+          <div id="ruleQ" class="matmul-pill"></div>
+          <div class="space-y-1.5 overflow-x-auto">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-[11px] font-mono" style="color:var(--chart-1)">W_Q 参数表（形状永固定，不随句子长度变）：</span>
+              <span class="badge-param js-w-badge">🔓 固定[8×8]·训练改数</span>
+            </div>
+            <div id="matWQBox" class="space-y-0.5"></div>
+            <div class="flex flex-wrap items-center justify-between gap-1 pt-1">
+              <span class="text-[11px] font-mono font-bold">乘完得到的查询矩阵 Q（和 X 形状一样）：</span>
+              <span class="badge-act js-act-badge">⚡ 动态[T×D]·每句重算</span>
+            </div>
+            <div id="matQBox" class="space-y-0.5"></div>
+          </div>
+          <div class="flex items-center justify-between text-xs pt-1 border-t border-[var(--border)]">
+            <span class="font-mono text-[var(--muted-foreground)]">悬停显微镜可核对每格 8 项乘加</span>
+            <button onclick="openInspector('q')" class="mini-btn active">🔍 逐格验算 X@W_Q</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="node-k" class="node-card" style="left:916px; top:480px; width:540px;">
+        <div class="node-header" data-drag="node-k">
+          <span class="font-bold text-xs" style="color:var(--chart-2)">3B. 完整 W_K → 名片标签 K（我是谁？）</span>
+          <span id="tagK" class="shape-tag">[T×8]@[8×8]</span>
+        </div>
+        <div class="node-body">
+          <div id="ruleK" class="matmul-pill"></div>
+          <div class="space-y-1.5 overflow-x-auto">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-[11px] font-mono" style="color:var(--chart-2)">W_K 参数表（形状永固定，不随句子长度变）：</span>
+              <span class="badge-param js-w-badge">🔓 固定[8×8]·训练改数</span>
+            </div>
+            <div id="matWKBox" class="space-y-0.5"></div>
+            <div class="flex flex-wrap items-center justify-between gap-1 pt-1">
+              <span class="text-[11px] font-mono font-bold">乘完得到的名片矩阵 K（下一步转置成 Kᵀ）：</span>
+              <span class="badge-act js-act-badge">⚡ 动态[T×D]·每句重算</span>
+            </div>
+            <div id="matKBox" class="space-y-0.5"></div>
+          </div>
+          <div class="flex items-center justify-between text-xs pt-1 border-t border-[var(--border)]">
+            <span class="font-mono text-[var(--muted-foreground)]">悬停显微镜可核对每格乘加</span>
+            <button onclick="openInspector('k')" class="mini-btn active">🔍 逐格验算 X@W_K</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="node-v" class="node-card" style="left:916px; top:944px; width:540px;">
+        <div class="node-header" data-drag="node-v">
+          <span class="font-bold text-xs" style="color:var(--chart-3)">3C. 完整 W_V → 干货内容 V（送出信息）</span>
+          <span id="tagV" class="shape-tag">[T×8]@[8×8]</span>
+        </div>
+        <div class="node-body">
+          <div id="ruleV" class="matmul-pill"></div>
+          <div class="space-y-1.5 overflow-x-auto">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-[11px] font-mono" style="color:var(--chart-3)">W_V 参数表（形状永固定，不随句子长度变）：</span>
+              <span class="badge-param js-w-badge">🔓 固定[8×8]·训练改数</span>
+            </div>
+            <div id="matWVBox" class="space-y-0.5"></div>
+            <div class="flex flex-wrap items-center justify-between gap-1 pt-1">
+              <span class="text-[11px] font-mono font-bold">乘完得到的干货矩阵 V（等节点4搬运）：</span>
+              <span class="badge-act js-act-badge">⚡ 动态[T×D]·每句重算</span>
+            </div>
+            <div id="matVBox" class="space-y-0.5"></div>
+          </div>
+          <div class="flex items-center justify-between text-xs pt-1 border-t border-[var(--border)]">
+            <span class="font-mono text-[var(--muted-foreground)]">悬停显微镜可核对每格乘加</span>
+            <button onclick="openInspector('v')" class="mini-btn active">🔍 逐格验算 X@W_V</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== DYNAMIC SPLIT NODES (3S-0..H-1) & DYNAMIC HEAD NODES (4-0..H-1) ==================== -->
+      <div id="dynamicSplitNodes"></div>
+      <div id="dynamicHeadNodes"></div>
+
+      <!-- ==================== NODE 5: EXPLICIT MULTI-HEAD CONCAT + W_O + RESIDUAL + RMSNorm #2 ==================== -->
+      <div id="node-blend" class="node-card" style="left:2018px; top:220px; width:436px;">
+        <div class="node-header" data-drag="node-blend">
+          <span class="font-bold text-xs" style="color:var(--success)">5. 多头合并 Concat → 乘 W_O → +X → RMSNorm②</span>
+          <span id="tagBlend" class="shape-tag">[T×D]</span>
+        </div>
+        <div class="node-body">
+          <div id="ruleBlend" class="matmul-pill"></div>
+          <div id="blendStoryBox" class="p-2 rounded-lg bg-[var(--content)] border border-[var(--success)] text-xs font-mono leading-relaxed"></div>
+
+          <!-- Visual Color-Coded Concat(Y0 | Y1 | ...) -->
+          <div class="space-y-1 overflow-x-auto">
+            <div class="text-[11px] font-mono font-bold">① 多头合并 Concat：按边框颜色一一对应左边各头粘回来的列！</div>
+            <div id="matConcatYBox" class="space-y-0.5"></div>
+          </div>
+
+          <div class="space-y-1 overflow-x-auto pt-1 border-t border-[var(--border)]">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-[11px] font-mono font-bold" style="color:var(--chart-3)">② 固定混合权重表 W_O [D×D]：</span>
+              <span class="badge-param js-w-badge">🔓 W_O 固定形状</span>
+            </div>
+            <div id="matWOBox" class="space-y-0.5"></div>
+            <div class="text-[11px] font-mono pt-1">③ 乘完得 AttnOut = Concat @ W_O [T×D]：</div>
+            <div id="matAttnOutBox" class="space-y-0.5"></div>
+            <div class="text-[11px] font-mono font-bold pt-1">④ 加回残差 X → X_mid = X + AttnOut [T×D]：</div>
+            <div id="matYBox" class="space-y-0.5"></div>
+          </div>
+
+          <!-- EXPLICIT RMSNorm #2 BEFORE FFN (WITH FULL RESULT MATRIX!) -->
+          <div class="space-y-1 pt-1.5 border-t border-dashed border-[var(--chart-4)] overflow-x-auto">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="op-stamp">📍 ⑤ RMSNorm②(X_mid) → X_n2 [T×D]</span>
+              <span class="text-[10.5px] font-mono text-[var(--muted-foreground)]">稳压后再进 SwiGLU</span>
+            </div>
+            <div id="rms2Box" class="text-[11px] font-mono text-[var(--muted-foreground)]"></div>
+            <div id="matXN2Box" class="space-y-0.5"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== NODE 6: EXPLICIT SwiGLU FFN (GATE / UP / MUL / DOWN) + RMSNorm #3 ==================== -->
+      <div id="node-ffn" class="node-card" style="left:2552px; top:65px; width:430px;">
+        <div class="node-header" data-drag="node-ffn">
+          <span class="font-bold text-xs" style="color:var(--chart-4)">6. SwiGLU FFN 全步骤 → RMSNorm③</span>
+          <span id="tagFfn" class="shape-tag">D→d_ff→D</span>
+        </div>
+        <div class="node-body">
+          <div id="ruleFfn" class="matmul-pill"></div>
+
+          <div class="space-y-1.5 overflow-x-auto">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-[11px] font-mono" style="color:var(--chart-1)">① 门控左路 Gate = SiLU(X̃ @ W_gate)（开关，前6列）：</span>
+              <span class="badge-param js-ffn-badge">🔓 W_g/u/d固定</span>
+            </div>
+            <div id="matFfnGateBox" class="space-y-0.5"></div>
+
+            <div class="text-[11px] font-mono pt-1" style="color:var(--chart-2)">② 内容右路 Up = X̃ @ W_up（草稿纸，前6列）：</div>
+            <div id="matFfnUpBox" class="space-y-0.5"></div>
+
+            <div class="text-[11px] font-mono font-bold pt-1" style="color:var(--chart-4)">③ 逐格相乘 Gate ⊙ Up（不是矩阵乘！开关过滤）：</div>
+            <div id="matFfnMidBox" class="space-y-0.5"></div>
+
+            <div class="text-[11px] font-mono pt-1" style="color:var(--chart-3)">④ 降维矩阵 FFN_down = (Gate⊙Up) @ W_down [T×D]：</div>
+            <div id="matFfnDownBox" class="space-y-0.5"></div>
+          </div>
+
+          <div class="space-y-1 pt-1.5 border-t border-dashed border-[var(--chart-4)] overflow-x-auto">
+            <div class="text-[11px] font-mono">⑤ 加残差过完 L 层 → 归一化前 H_raw [T×D]：</div>
+            <div id="matHRawBox" class="space-y-0.5"></div>
+            <div class="flex flex-wrap items-center justify-between gap-1 pt-1">
+              <span class="op-stamp">📍 ⑥ RMSNorm③(H_raw) → 最终输出 H [T×D]</span>
+            </div>
+            <div id="rms3Box" class="text-[11px] font-mono text-[var(--muted-foreground)]"></div>
+            <div id="matHBox" class="space-y-0.5"></div>
+          </div>
+
+          <div class="flex items-center justify-between text-xs pt-1 border-t border-[var(--border)]">
+            <span class="text-[var(--muted-foreground)]">SiLU(z) = z / (1 + e⁻ᶻ)</span>
+            <div class="flex gap-1">
+              <button onclick="openInspector('ffn')" class="mini-btn active">🔍 SwiGLU公式</button>
+              <button onclick="openCode('model')" class="mini-btn">源码</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== NODE 7: STEP-BY-STEP NEXT-TOKEN PREDICTION & AUTOREGRESSIVE LOOP ==================== -->
+      <div id="node-lmhead" class="node-card" style="left:3028px; top:18px; width:476px;">
+        <div class="node-header" data-drag="node-lmhead">
+          <span class="font-bold text-xs" style="color:var(--success)">7. SwiGLU 之后怎么接词？全 4 步透视 + 循环闭环</span>
+          <span id="tagLm" class="shape-tag">[1×D]@[D×V]</span>
+        </div>
+        <div class="node-body">
+          <div id="ruleLm" class="matmul-pill"></div>
+
+          <!-- STEP 1: Pluck ONLY the LAST row h_last [1 x D] -->
+          <div class="space-y-1 p-2 rounded-lg bg-[var(--content)] border border-[var(--chart-1)]/70 overflow-x-auto">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-[11px] font-mono font-bold" style="color:var(--chart-1)">① 只拎出 H 的最后 1 行 h_last [1 × D]（前面行生成时扔掉！）</span>
+              <span class="badge-act">⚡ 整句总结向量</span>
+            </div>
+            <div id="hLastExplain" class="text-[10.5px] text-[var(--muted-foreground)] leading-snug">
+              只有最后 1 行通过自注意力吃进了前面所有词的信息，代表整句话的「当前总结画像」。
+            </div>
+            <div id="matHLastBox" class="space-y-0.5 pt-0.5"></div>
+          </div>
+
+          <div class="text-center font-mono text-[11px] font-bold" style="color:var(--chart-3)">⬇ 拿这 1 行 h_last [1×D]，和词库里全部 V 个词各自的 D 维向量「上下对齐逐格相乘再相加」</div>
+
+          <!-- STEP 2: Face-to-Face Dictionary Vector List + 3-Row Column-Aligned Dot Product Multiplier! -->
+          <div class="space-y-1.5 p-2 rounded-lg bg-[var(--content)] border border-[var(--chart-3)]/70 overflow-x-auto">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-[11px] font-mono font-bold" style="color:var(--chart-3)">② 词库大字典 W_tok 里的词（每词 1 行 D 个数，点任意词看乘法）：</span>
+              <span class="badge-param js-wtok-badge">🔓 共享 W_tok [V×D]</span>
+            </div>
+            <div class="text-[10.5px] text-[var(--muted-foreground)] leading-snug">
+              这就是<strong>节点 2 那张词库表</strong>！里面存着全部 <strong id="vocabCountInLm">V</strong> 个词各自的 D 维坐标（下面挑得分最高的 6 个词，点哪行就演示它怎么和 <code>h_last</code> 算分）：
+            </div>
+            <div id="matWTokTBox" class="space-y-0.5 pt-0.5"></div>
+            <div id="lmDotProofBox" class="p-2 rounded-lg bg-[var(--card)] border border-[var(--chart-3)]/80 font-mono text-[10.5px] space-y-1 leading-snug"></div>
+          </div>
+
+          <div class="text-center font-mono text-[11px] font-bold" style="color:var(--success)">⬇ 词库 V 个词每人拿到 1 个总分后：不是死板只选最大，而是先调温度 / Top-K / Softmax②！</div>
+
+          <!-- STEP 3: Logits -> Temperature -> Top-K Mask -> Softmax② (100% Interactive!) -->
+          <div class="space-y-1.5 p-2 rounded-lg bg-[var(--content)] border border-[var(--success)]/70 overflow-x-auto">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-[11px] font-mono font-bold" style="color:var(--success)">③ 原始分 Logits → 温度 / Top-K 过滤 → Softmax② (e<sup>z</sup>/∑e<sup>z</sup>)</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-[10.5px] font-mono p-1.5 rounded bg-[var(--card)] border border-[var(--border)]">
+              <div>
+                <div class="flex justify-between"><span>温度 Temp (越小越稳)</span><strong id="lmTempVal" style="color:var(--primary)">0.40</strong></div>
+                <input id="lmTempSlider" type="range" min="0.1" max="1.5" step="0.05" value="0.4" onpointerdown="event.stopPropagation()" class="w-full accent-[var(--primary)]" oninput="syncSamplingControls('lm')" />
+              </div>
+              <div>
+                <div class="flex justify-between"><span>Top-K (只留前 K 名)</span><strong id="lmTopKVal" style="color:var(--chart-3)">3</strong></div>
+                <input id="lmTopKSlider" type="range" min="1" max="6" step="1" value="3" onpointerdown="event.stopPropagation()" class="w-full accent-[var(--chart-3)]" oninput="syncSamplingControls('lm')" />
+              </div>
+            </div>
+            <div id="step3TableBox" class="space-y-0.5"></div>
+            <div id="softmax2Trace" class="text-[10.5px] font-mono text-[var(--muted-foreground)] leading-snug"></div>
+            <div class="p-1.5 rounded bg-[var(--card)] border border-[var(--border)] text-[10.5px] text-[var(--muted-foreground)] leading-snug">
+              💡 <strong>是不是谁分大就选谁？</strong> 温度 <code>Temp≈0.1</code>（贪心）时几乎 <strong>100% 直接选最大</strong>；温度调高（如 <code>0.7</code>）就按上面百分比像<strong>转盘抽签</strong>，分数越大中奖概率越大，但也允许第 2、3 名偶尔中奖让回答更有创意！
+            </div>
+            <div id="lmTitle" class="text-[11px] text-[var(--muted-foreground)] pt-1 border-t border-[var(--border)]">按概率转盘抽签候选 Top-5：</div>
+            <div id="probBars" class="space-y-1 min-h-[86px]"></div>
+          </div>
+
+          <div class="text-center font-mono text-[11px] font-bold" style="color:var(--chart-4)">⬇ 按上面的概率抽签吐出 1 个词 → 粘回句尾送回节点 1 循环接龙！</div>
+
+          <!-- STEP 4: Pick 1 word -> Append to tail -> Autoregressive Loop Strip + Live Step Button! -->
+          <div class="space-y-1.5 p-2 rounded-lg bg-[var(--content)] border border-[var(--chart-4)]/80">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-[11px] font-mono font-bold" style="color:var(--chart-4)">④ 抽中 1 个词粘回句尾 → 变 T+1 个词重跑整张画布！</span>
+              <span id="loopRoundBadge" class="shape-tag">第 1 轮接词</span>
+            </div>
+            <div id="appendChainBox" class="flex flex-wrap items-center gap-1 p-1.5 rounded bg-[var(--card)] border border-[var(--border)] font-mono text-[11px]"></div>
+            <div class="flex items-center gap-1.5 pt-0.5">
+              <button id="btnStepAppend" onclick="stepAppendOneToken()" class="mini-btn active flex-1">🎬 点我演练接 1 个词（看画布循环！）</button>
+              <button onclick="resetAppendDemo()" class="mini-btn" title="恢复最初输入的句子">↺ 还原</button>
+            </div>
+            <div class="text-[10.5px] text-[var(--muted-foreground)] leading-snug">
+              每接 1 个词都会把新句子送回最左边 <strong>节点 1</strong> 再走一遍（直到抽中 <code style="color:var(--error)">&lt;EOS&gt;</code> 才停下说话）。
+            </div>
+          </div>
+
+          <!-- Collapsible Training-Mode All-T-Rows comparison -->
+          <details class="p-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-[11px]">
+            <summary class="cursor-pointer font-mono font-bold text-[var(--muted-foreground)]">📊 对比：训练时为什么保留全部 T 行？（点击展开完整 [T×6] 矩阵）</summary>
+            <div class="mt-2 space-y-1.5 overflow-x-auto">
+              <div class="text-[10.5px] text-[var(--muted-foreground)] leading-snug">
+                • <strong style="color:var(--success)">生成</strong>：只用最后 1 行猜 1 个词，再粘回句尾循环。<br/>
+                • <strong style="color:var(--warning)">训练</strong>：把下面全部 T 行同时和「标准答案右移 1 位」对比算 Loss，一次反向传播改写所有 W 表！
+              </div>
+              <div class="text-[10.5px] font-mono font-bold" style="color:var(--chart-3)">全部 T 行 Logits [T × Top6 候选词]：</div>
+              <div id="matLogitsBox" class="space-y-0.5"></div>
+              <div class="text-[10.5px] font-mono font-bold pt-1" style="color:var(--success)">全部 T 行 Softmax② 概率 [T × Top6 候选词]：</div>
+              <div id="matProbsBox" class="space-y-0.5"></div>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <!-- ==================== NODE 8: RIGHT-SIDE CORPUS DROP + RTX 4060 TRAIN / CONTINUOUS OUTPUT BOX ==================== -->
+      <div id="node-loss" class="node-card" style="left:3028px; top:455px; width:476px;">
+        <div class="node-header" data-drag="node-loss">
+          <span id="lossHeaderTitle" class="font-bold text-xs" style="color:var(--warning)">8. 从这里丢小说/语料 → RTX 4060 训练 &amp; 反传</span>
+          <span id="stepBadge" class="shape-tag">Step 0</span>
+        </div>
+        <div class="node-body">
+          <!-- TRAIN PANEL: DROP CORPUS / NOVELS FROM THE RIGHT + TRAIN! -->
+          <div id="trainPanel" class="space-y-2.5 text-xs">
+            <!-- Right-side Corpus & Novel Drop Zone -->
+            <div class="p-2.5 rounded-lg bg-[var(--content)] border border-[var(--warning)]/70 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-1">
+                <span class="font-bold text-xs" style="color:var(--warning)">📚 ① 从这里丢小说 / 训练语料进来</span>
+                <span id="docSummarySmall" class="font-mono text-[11px] text-[var(--muted-foreground)]">0 字</span>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1">
+                <label class="px-2.5 py-1 rounded-md text-xs font-bold bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">
+                  📁 上传小说 / 文件 (.txt/.md/.pdf/.docx)
+                  <input id="fileInput" type="file" accept=".txt,.md,.pdf,.docx,.py,.json,.csv,.log" multiple class="hidden" onchange="uploadFiles(this.files)" />
+                </label>
+                <button onclick="clearCorpus()" class="mini-btn" style="border-color:var(--error);color:var(--error)">🗑 清空</button>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1">
+                <span class="text-[10.5px] text-[var(--muted-foreground)]">内置示例：</span>
+                <div id="presetBtns" class="flex flex-wrap gap-1"></div>
+              </div>
+
+              <div id="docListBox" class="space-y-1 max-h-[72px] overflow-y-auto"></div>
+
+              <textarea id="corpusEditor" rows="4" onpointerdown="event.stopPropagation()"
+                placeholder="也可以直接在这里粘贴小说章节或任意中文段落（支持直接上传 GBK / UTF-8 的 .txt 小说文件！）"
+                class="w-full p-2 rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-mono text-xs leading-relaxed focus:outline-none focus:border-[var(--primary)]"></textarea>
+
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button onclick="applyMyTypedCorpus()" class="mini-btn active flex-1 py-1.5">✓ 用粘贴文本重建 BPE 并初始化模型</button>
+              </div>
+            </div>
+
+            <!-- ② Model Dimension / Heads / Layers right inside Training Panel! -->
+            <div class="p-2.5 rounded-lg bg-[var(--content)] border border-[var(--chart-2)]/70 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-1">
+                <span class="font-bold text-xs" style="color:var(--chart-2)">🎛 ② 调整模型维度 / 几个头 / 层数</span>
+                <span id="trArchSummary" class="font-mono text-[10.5px] text-[var(--muted-foreground)]">d=8 · 2头 · 2层</span>
+              </div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <div>
+                  <div class="text-[10.5px] text-[var(--muted-foreground)]">维度 d_model</div>
+                  <select id="trDModel" onpointerdown="event.stopPropagation()" onchange="syncArchControls('train')" class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-mono text-xs">
+                    <option value="8" selected>8 (全显透视 ~6K)</option>
+                    <option value="16">16 (全显透视 ~15K)</option>
+                    <option value="32">32 (迷你 ~42K)</option>
+                    <option value="64">64 (小说入门 ~250K)</option>
+                    <option value="128">128 (小说进阶 ~1M)</option>
+                    <option value="256">256 (4060强力 ~4M)</option>
+                    <option value="512">512 (4060高配 ~16M)</option>
+                  </select>
+                </div>
+                <div>
+                  <div class="text-[10.5px] text-[var(--muted-foreground)]">注意力头数 n_heads</div>
+                  <select id="trHeads" onpointerdown="event.stopPropagation()" onchange="syncArchControls('train')" class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-mono text-xs">
+                    <option value="2" selected>2 头</option>
+                    <option value="4">4 头</option>
+                    <option value="8">8 头 (需维度≥16)</option>
+                  </select>
+                </div>
+                <div>
+                  <div class="text-[10.5px] text-[var(--muted-foreground)]">层数 n_layers</div>
+                  <select id="trLayers" onpointerdown="event.stopPropagation()" onchange="syncArchControls('train')" class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-mono text-xs">
+                    <option value="2" selected>2 层</option>
+                    <option value="4">4 层</option>
+                    <option value="6">6 层</option>
+                    <option value="8">8 层</option>
+                  </select>
+                </div>
+                <div>
+                  <div class="text-[10.5px] text-[var(--muted-foreground)]">上下文长度 seq_len</div>
+                  <select id="trSeqLen" onpointerdown="event.stopPropagation()" onchange="syncArchControls('train')" class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-mono text-xs">
+                    <option value="64">64</option>
+                    <option value="128" selected>128</option>
+                    <option value="256">256</option>
+                    <option value="512">512</option>
+                  </select>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button onclick="initModel()" class="mini-btn active flex-1 py-1.5">🚀 应用维度/头数并重建权重</button>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <button onclick="applyModelPreset('novel')" class="mini-btn flex-1" style="border-color:var(--success);color:var(--success)">📖 小说推荐 (d=64/4头/4层)</button>
+                <button onclick="applyModelPreset('inspect')" class="mini-btn flex-1">🔍 矩阵透视 (d=8/2头/2层)</button>
+              </div>
+            </div>
+
+            <!-- ③ RTX 4060 Training Steps & Telemetry -->
+            <div class="space-y-2 pt-1 border-t border-[var(--border)]">
+              <div class="font-bold text-xs" style="color:var(--primary)">🔥 ③ 调整训练步数 → 启动 RTX 4060 反传</div>
+              <div class="grid grid-cols-3 gap-1.5">
+                <div><div class="text-[11px] text-[var(--muted-foreground)]">训练步数</div><input id="trSteps" type="number" value="300" min="10" max="50000" step="100" onpointerdown="event.stopPropagation()" class="w-full px-2 py-1 rounded border border-[var(--primary)] bg-[var(--content)] text-[var(--foreground)] font-mono text-xs font-bold" /></div>
+                <div><div class="text-[11px] text-[var(--muted-foreground)]">Batch</div><input id="trBatch" type="number" value="16" min="2" max="128" onpointerdown="event.stopPropagation()" class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] font-mono text-xs" /></div>
+                <div><div class="text-[11px] text-[var(--muted-foreground)]">学习率</div><input id="trLr" type="number" value="0.008" step="0.001" onpointerdown="event.stopPropagation()" class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] font-mono text-xs" /></div>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button id="btnStartTrainInline" onclick="startTraining()" class="flex-1 py-1.5 px-2.5 rounded-md text-xs font-bold bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">▶ 按上方步数开始训练</button>
+                <button onclick="startTraining(1000)" class="mini-btn py-1.5" style="border-color:var(--success);color:var(--success)">+1000步</button>
+                <button onclick="stopTraining()" class="mini-btn py-1.5" style="border-color:var(--error);color:var(--error)">⏹ 停</button>
+              </div>
+              <!-- UNMISTAKABLE LIVE STATUS & PROGRESS BAR -->
+              <div id="trainStatusBox" class="p-2 rounded-lg bg-[var(--content)] border border-[var(--border)] space-y-1.5">
+                <div class="flex items-center justify-between gap-2 text-[11px] font-mono">
+                  <span id="trainStatusText" class="font-bold text-[var(--muted-foreground)]">⚪ 待命：上传小说或书后，点上方「▶ 按上方步数开始训练」</span>
+                  <span id="trainPctText" class="font-bold text-[var(--primary)]">0%</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-[var(--card)] border border-[var(--border)] overflow-hidden">
+                  <div id="trainProgressFill" class="h-full rounded-full transition-all duration-150" style="width:0%;background:var(--primary)"></div>
+                </div>
+              </div>
+              <div class="grid grid-cols-4 gap-1 font-mono text-center">
+                <div class="p-1 rounded bg-[var(--content)] border border-[var(--border)]"><div class="text-[10px] text-[var(--muted-foreground)]">Train</div><div id="kpiLoss" class="font-bold" style="color:var(--warning)">-</div></div>
+                <div class="p-1 rounded bg-[var(--content)] border border-[var(--border)]"><div class="text-[10px] text-[var(--muted-foreground)]">Val</div><div id="kpiVal" class="font-bold text-[var(--primary)]">-</div></div>
+                <div class="p-1 rounded bg-[var(--content)] border border-[var(--border)]"><div class="text-[10px] text-[var(--muted-foreground)]">tok/s</div><div id="kpiTps" class="font-bold" style="color:var(--success)">0</div></div>
+                <div class="p-1 rounded bg-[var(--content)] border border-[var(--border)]"><div class="text-[10px] text-[var(--muted-foreground)]">VRAM</div><div id="kpiVram" class="font-bold">0M</div></div>
+              </div>
+              <canvas id="lossCanvas" width="420" height="86" class="w-full rounded border border-[var(--border)] bg-[var(--content)]"></canvas>
+              <div id="sampleLogBox" class="p-2 rounded-lg bg-[var(--content)] border border-[var(--border)] font-mono text-[11px] space-y-1 max-h-[88px] overflow-y-auto">
+                <div class="text-[var(--muted-foreground)]">上传小说或粘贴文本 → 点「📖 一键小说推荐尺寸」→ 点「🔥 训 1000 步」，训完切「生成模式」写续集！</div>
+              </div>
+              <div class="flex items-center justify-between">
+                <button onclick="openCode('trainer')" class="mini-btn">trainer.py</button>
+                <button onclick="setRunMode('generate')" class="mini-btn active">训好了，切到生成模式续写 →</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- GENERATE PANEL: DEDICATED CONTINUOUS OUTPUT BOX (RUNS UNTIL USER CLICKS STOP!) -->
+          <div id="genPanel" class="hidden space-y-2.5 text-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-xs" style="color:var(--success)">✨ 实时输出框（持续往后写，点停止才会停！）</span>
+              <span id="genCountBadge" class="shape-tag">待命 · 0 字</span>
+            </div>
+
+            <div class="p-3 rounded-lg bg-[var(--content)] border-2 border-[var(--success)] min-h-[190px] max-h-[300px] overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed select-text" id="genOutText">在最左侧「节点 1」输入开头，然后点下方「✨ 开始持续生成」，后续生成的字会源源不断显示在这里，直到你点击「⏹ 停止生成」才会停！</div>
+
+            <div class="flex items-center gap-2">
+              <button id="btnGenInline" onclick="runGeneration()" class="flex-1 py-2 px-3 rounded-lg text-xs font-bold bg-[var(--success)] text-[var(--primary-foreground)] cursor-pointer">✨ 开始持续生成</button>
+              <button id="btnGenStopInline" onclick="stopGeneration()" class="hidden flex-1 py-2 px-3 rounded-lg text-xs font-bold bg-[var(--error)] text-white cursor-pointer">⏹ 点击停止生成</button>
+              <button onclick="clearGenOutput()" class="mini-btn py-2">清空</button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 text-[11px] p-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+              <div><div class="flex justify-between"><span>温度 Temp (随机度)</span><span id="valTemp" class="font-mono font-bold">0.70</span></div><input id="genTemp" type="range" min="0.1" max="1.5" step="0.05" value="0.7" onpointerdown="event.stopPropagation()" class="w-full accent-[var(--primary)]" oninput="syncSamplingControls('gen')" /></div>
+              <div><div class="flex justify-between"><span>Top-K (候选词数)</span><span id="valTopK" class="font-mono font-bold">20</span></div><input id="genTopK" type="range" min="1" max="60" step="1" value="20" onpointerdown="event.stopPropagation()" class="w-full accent-[var(--primary)]" oninput="syncSamplingControls('gen')" /></div>
+            </div>
+
+            <div class="pt-1.5 border-t border-[var(--border)] space-y-1.5">
+              <div class="flex items-center gap-1.5">
+                <input id="ckptName" type="text" value="my_novel_gpt" onpointerdown="event.stopPropagation()" class="flex-1 px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] font-mono text-xs" />
+                <button onclick="saveCkpt()" class="mini-btn">💾 存 .pt 权重</button>
+              </div>
+              <div id="ckptList" class="space-y-1 max-h-[76px] overflow-y-auto text-[11px]"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ==================== SLIDE-OVER MATRIX MICROSCOPE & CODE DRAWER ==================== -->
+  <aside id="inspectorDrawer">
+    <div class="px-4 py-3 border-b border-[var(--border)] bg-[var(--content)] flex items-center justify-between gap-2">
+      <div>
+        <div id="inspTitle" class="font-bold text-sm">矩阵显微镜</div>
+        <div id="inspSub" class="text-xs text-[var(--muted-foreground)]">查看真实 RTX 4060 矩阵尺寸、公式与 PyTorch 源码</div>
+      </div>
+      <button onclick="closeInspector()" class="mini-btn">✕ 关闭</button>
+    </div>
+    <div id="inspBody" class="flex-1 overflow-y-auto p-4 space-y-4"></div>
+  </aside>
+
+  <div id="toast" class="hidden"></div>
+
+  <script>
+    // =========================================================================
+    // 1. CANVAS PAN / ZOOM / NODE DRAG / ANIMATED WIRES (EXACT CLONE OF text_gpt_canvas)
+    // =========================================================================
+    const view = { x: 20, y: 46, scale: 0.78 };
+    let runMode = 'train';
+    let attnDisplayMode = 'pct'; // 'pct' | 'raw'
+    let selectedHead = -1; // -1 = average, 0..H-1 = individual head
+    let focusRowIdx = 3;
+    let isTraining = false;
+    let isGenerating = false;
+    let trainSampleIdx = 0;
+    let lossHistory = [];
+    let lastProbe = null;
+    let lastStatus = null;
+    let trainWs = null, genWs = null;
+    let probeTimer = null;
+    let loopHighlightActive = false;
+    let loopBasePrompt = null;
+    let loopRound = 1;
+    let selectedDictCandIdx = 0;
+
+    const HEAD_COLORS = ['--chart-1', '--chart-2', '--chart-3', '--chart-4'];
+    const HEAD_RGBS = ['59,130,246', '34,197,94', '245,158,11', '167,139,250'];
+    let curNumHeads = 2;
+
+    function getDynamicWires() {
+      const wires = [
+        { from: 'node-text', to: 'node-embed', color: '--chart-1', label: 'token_ids (直接索引)' },
+        { from: 'node-embed', to: 'node-q', color: '--chart-1', label: '× W_Q' },
+        { from: 'node-embed', to: 'node-k', color: '--chart-2', label: '× W_K' },
+        { from: 'node-embed', to: 'node-v', color: '--chart-3', label: '× W_V' },
+      ];
+      const dh = lastProbe ? lastProbe.d_head : 4;
+      for (let h = 0; h < curNumHeads; h++) {
+        const col = HEAD_COLORS[h % HEAD_COLORS.length];
+        wires.push({ from: 'node-q', to: `node-split${h}`, color: col, label: h === 0 ? `✂ 切${curNumHeads}份 (共${curNumHeads*3}张表)` : '' });
+        wires.push({ from: 'node-k', to: `node-split${h}`, color: col });
+        wires.push({ from: 'node-v', to: `node-split${h}`, color: col });
+        wires.push({ from: `node-split${h}`, to: `node-head${h}`, color: col, label: `Q${h},K${h},V${h} [T×${dh}]` });
+        wires.push({ from: `node-head${h}`, to: 'node-blend', color: col, label: `Y${h} [T×${dh}]` });
+      }
+      wires.push(
+        { from: 'node-embed', to: 'node-blend', color: '--chart-4', residual: true, label: '⚡ 残差跳线① (+ X)：从 RMSNorm① 前的 X 直接跳过全部多头，加到 AttnOut 上！' },
+        { from: 'node-blend', to: 'node-ffn', color: '--success', label: 'RMSNorm②' },
+        { from: 'node-blend', to: 'node-ffn', color: '--chart-4', residual: true, label: '⚡ 残差跳线② (+ X_mid)：跳过 FFN 直接加到 FFN_down 上！' },
+        { from: 'node-ffn', to: 'node-lmhead', color: '--chart-4', label: 'RMSNorm③' },
+        { from: 'node-lmhead', to: 'node-loss', color: '--success', vertical: true },
+        { from: 'node-loss', to: 'node-embed', color: '--warning', backprop: true }
+      );
+      return wires;
+    }
+
+    function applyTransform() {
+      document.getElementById('world').style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+      document.getElementById('zoomLabel').textContent = Math.round(view.scale * 100) + '%';
+    }
+
+    function focusNode(nodeId) {
+      const el = document.getElementById(nodeId);
+      if (!el) return;
+      const vp = document.getElementById('viewport').getBoundingClientRect();
+      const box = { x: el.offsetLeft - 40, y: el.offsetTop - 40, w: el.offsetWidth + 80, h: el.offsetHeight + 80 };
+      const sc = Math.min((vp.width - 20) / box.w, (vp.height - 20) / box.h, 1.05);
+      view.scale = Math.max(0.45, sc);
+      view.x = (vp.width - box.w * view.scale) / 2 - box.x * view.scale;
+      view.y = (vp.height - box.h * view.scale) / 2 - box.y * view.scale;
+      applyTransform();
+      pulse([nodeId], 'pulse-fwd', 0);
+    }
+
+    function setAttnDisplay(mode) {
+      attnDisplayMode = mode;
+      if (lastProbe) renderProbe(lastProbe);
+    }
+
+    function setHead(hIdx) {
+      selectedHead = hIdx;
+      if (lastProbe) renderProbe(lastProbe);
+    }
+
+    let userDraggedNodes = false;
+    let lastLayoutSig = '';
+
+    function scheduleAutoLayout(force = false, alsoFit = false) {
+      // Wait 2 animation frames so Tailwind JIT & DOM reflow finish before measuring offsetWidth/offsetHeight
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          autoLayoutNodes(force, alsoFit);
+        });
+      });
+    }
+
+    function autoLayoutNodes(force = false, alsoFit = false) {
+      const sig = `${curNumHeads}_${lastProbe ? lastProbe.tokens.length : 0}_${lastProbe ? lastProbe.d_model : 8}`;
+      if (sig !== lastLayoutSig) {
+        force = true;
+        lastLayoutSig = sig;
+      }
+      if (userDraggedNodes && !force) return;
+      if (force) userDraggedNodes = false;
+
+      const COL_GAP = 152;
+      const ROW_GAP = 72;
+      const TOP_Y = 28;
+      const splitIds = Array.from({ length: curNumHeads }, (_, h) => `node-split${h}`);
+      const headIds = Array.from({ length: curNumHeads }, (_, h) => `node-head${h}`);
+      const cols = [
+        ['node-text'],
+        ['node-embed'],
+        ['node-q', 'node-k', 'node-v'],
+        splitIds,
+        headIds,
+        ['node-blend'],
+        ['node-ffn'],
+        ['node-lmhead', 'node-loss']
+      ];
+
+      // 1. Measure natural widths & place every column horizontally with generous 152px gap
+      let curX = 32;
+      const colX = [];
+      const colHeights = [];
+
+      cols.forEach((ids, ci) => {
+        colX.push(curX);
+        let curY = TOP_Y;
+        let maxW = 0;
+        ids.forEach((id) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          el.style.left = curX + 'px';
+          el.style.top = curY + 'px';
+          maxW = Math.max(maxW, el.offsetWidth);
+          curY += el.offsetHeight + ROW_GAP;
+        });
+        colHeights.push(curY - ROW_GAP - TOP_Y);
+        curX += maxW + COL_GAP;
+      });
+
+      // 2. Align every Track h horizontally: node-split{h} and node-head{h} share the exact same top Y with ZERO overlap!
+      let trackY = TOP_Y;
+      for (let h = 0; h < curNumHeads; h++) {
+        const sEl = document.getElementById(`node-split${h}`);
+        const hEl = document.getElementById(`node-head${h}`);
+        if (!sEl || !hEl) continue;
+        sEl.style.top = trackY + 'px';
+        hEl.style.top = trackY + 'px';
+        trackY += Math.max(sEl.offsetHeight, hEl.offsetHeight) + ROW_GAP;
+      }
+      const tracksTotalH = trackY - ROW_GAP - TOP_Y;
+      colHeights[3] = tracksTotalH;
+      colHeights[4] = tracksTotalH;
+
+      // 3. Vertically center ALL other columns cleanly around the same horizontal midline for balanced visual symmetry!
+      const maxColH = Math.max(...colHeights);
+      const midY = TOP_Y + maxColH / 2;
+      const centerColIndices = [0, 1, 2, 5, 6, 7];
+      centerColIndices.forEach((ci) => {
+        const ids = cols[ci];
+        let totalH = 0;
+        ids.forEach((id, idx) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          totalH += el.offsetHeight + (idx > 0 ? ROW_GAP : 0);
+        });
+        let y = Math.max(TOP_Y, Math.round(midY - totalH / 2));
+        ids.forEach((id) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          el.style.top = y + 'px';
+          y += el.offsetHeight + ROW_GAP;
+        });
+      });
+
+      // 4. Sync zone banners right above their respective columns
+      const zMap = [['zb0', 0], ['zb1', 2], ['zb2', 3], ['zb3', 6]];
+      zMap.forEach(([zid, ci]) => {
+        const z = document.getElementById(zid);
+        if (z && colX[ci] !== undefined) z.style.left = colX[ci] + 'px';
+      });
+
+      drawWires();
+      if (alsoFit) fitView();
+    }
+
+    function getNodesBounds(nodeIds) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      nodeIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        minX = Math.min(minX, el.offsetLeft);
+        minY = Math.min(minY, el.offsetTop);
+        maxX = Math.max(maxX, el.offsetLeft + el.offsetWidth);
+        maxY = Math.max(maxY, el.offsetTop + el.offsetHeight);
+      });
+      return { x: minX - 24, y: minY - 115, w: (maxX - minX) + 48, h: (maxY - minY) + 190 };
+    }
+
+    function focusZone(z) {
+      const vp = document.getElementById('viewport').getBoundingClientRect();
+      const splitIds = Array.from({ length: curNumHeads }, (_, h) => `node-split${h}`);
+      const headIds = Array.from({ length: curNumHeads }, (_, h) => `node-head${h}`);
+      const map = {
+        embed: ['node-text', 'node-embed'],
+        qkv: ['node-embed', 'node-q', 'node-k', 'node-v'],
+        attn: [...splitIds, ...headIds, 'node-blend'],
+        out: ['node-ffn', 'node-lmhead', 'node-loss']
+      };
+      const box = getNodesBounds(map[z] || map.embed);
+      const sc = Math.min((vp.width - 20) / box.w, (vp.height - 20) / box.h, 1.05);
+      view.scale = Math.max(0.18, sc);
+      view.x = (vp.width - box.w * view.scale) / 2 - box.x * view.scale;
+      view.y = (vp.height - box.h * view.scale) / 2 - box.y * view.scale;
+      applyTransform();
+    }
+
+    function fitView() {
+      const vp = document.getElementById('viewport').getBoundingClientRect();
+      const splitIds = Array.from({ length: curNumHeads }, (_, h) => `node-split${h}`);
+      const headIds = Array.from({ length: curNumHeads }, (_, h) => `node-head${h}`);
+      const allIds = ['node-text', 'node-embed', 'node-q', 'node-k', 'node-v', ...splitIds, ...headIds, 'node-blend', 'node-ffn', 'node-lmhead', 'node-loss'];
+      const box = getNodesBounds(allIds);
+      box.h += 65; // room for bottom backprop bus
+      const sc = Math.min((vp.width - 20) / box.w, (vp.height - 20) / box.h, 1.0);
+      view.scale = Math.max(0.16, sc);
+      view.x = (vp.width - box.w * view.scale) / 2 - box.x * view.scale;
+      view.y = (vp.height - box.h * view.scale) / 2 - box.y * view.scale;
+      applyTransform();
+    }
+
+    function zoomBy(f) {
+      const vp = document.getElementById('viewport').getBoundingClientRect();
+      const cx = vp.width / 2, cy = vp.height / 2;
+      const ns = Math.max(0.26, Math.min(1.75, view.scale * f));
+      view.x = cx - (cx - view.x) * (ns / view.scale);
+      view.y = cy - (cy - view.y) * (ns / view.scale);
+      view.scale = ns; applyTransform();
+    }
+
+    function cssVar(n, fb) { return (getComputedStyle(document.documentElement).getPropertyValue(n) || '').trim() || fb; }
+
+    function toggleTheme() {
+      const isLight = document.documentElement.classList.toggle('light');
+      document.getElementById('themeBtn').textContent = isLight ? '🌙' : '☀️';
+      drawLossChart();
+      drawWires();
+    }
+
+    function drawWires() {
+      const svg = document.getElementById('wireSvg');
+      let html = '';
+      getDynamicWires().forEach(w => {
+        const aEl = document.getElementById(w.from), bEl = document.getElementById(w.to);
+        if (!aEl || !bEl) return;
+        const ax = aEl.offsetLeft, ay = aEl.offsetTop, aw = aEl.offsetWidth, ah = aEl.offsetHeight;
+        const bx = bEl.offsetLeft, by = bEl.offsetTop, bw = bEl.offsetWidth, bh = bEl.offsetHeight;
+        const col = cssVar(w.color, '#3b82f6');
+        if (w.residual) {
+          // High-arched skip-connection overpass wire clearly showing residual start -> end!
+          const sx = ax + aw * 0.55, sy = ay;
+          const ex = bx + bw * 0.45, ey = by;
+          const archY = Math.min(sy, ey) - (Math.abs(ex - sx) > 800 ? 110 : 72);
+          const d = `M ${sx} ${sy} C ${sx} ${archY}, ${ex} ${archY}, ${ex} ${ey}`;
+          html += `<path d="${d}" fill="none" stroke="${col}" stroke-width="2.6" stroke-dasharray="6 5" opacity="0.88" class="wire-flow" />`;
+          // Arrowhead pointing down into target top
+          html += `<polygon points="${ex},${ey} ${ex-5},${ey-9} ${ex+5},${ey-9}" fill="${col}" />`;
+          const midX = (sx + ex) / 2, labelY = archY + 26;
+          html += `<text x="${midX}" y="${labelY}" text-anchor="middle" fill="${col}" font-size="12" font-weight="700">${w.label}</text>`;
+          return;
+        }
+        if (w.backprop) {
+          // Dynamically place bottom bus cleanly BELOW the tallest node in the entire canvas!
+          let maxBot = 800;
+          document.querySelectorAll('.node-card').forEach(card => {
+            maxBot = Math.max(maxBot, card.offsetTop + card.offsetHeight);
+          });
+          const isGenBus = runMode === 'generate' || loopHighlightActive;
+          const targetEl = isGenBus ? document.getElementById('node-text') : bEl;
+          const busCol = isGenBus ? cssVar('--success', '#22c55e') : col;
+          const sx = ax + aw / 2, sy = ay + ah, botY = maxBot + 64;
+          const ex = targetEl.offsetLeft + targetEl.offsetWidth / 2;
+          const ey = targetEl.offsetTop + targetEl.offsetHeight + 6;
+          const d = `M ${sx} ${sy} L ${sx} ${botY} L ${ex} ${botY} L ${ex} ${ey}`;
+          html += `<path d="${d}" fill="none" stroke="${busCol}" stroke-width="${(isTraining || isGenBus) ? 3.4 : 2.2}" stroke-dasharray="7 5" opacity="${(isTraining || isGenBus) ? 0.96 : 0.68}" class="${(isTraining || isGenBus) ? 'wire-flow-rev' : ''}" />`;
+          // Upward arrowhead into target node bottom
+          html += `<polygon points="${ex},${ey - 2} ${ex-6},${ey+10} ${ex+6},${ey+10}" fill="${busCol}" />`;
+          if (!isGenBus) {
+            ['node-v', 'node-blend', 'node-ffn'].forEach(nid => {
+              const ne = document.getElementById(nid);
+              if (!ne) return;
+              const tx = ne.offsetLeft + ne.offsetWidth / 2;
+              html += `<path d="M ${tx} ${botY} L ${tx} ${botY - 32}" fill="none" stroke="${busCol}" stroke-width="2" opacity="0.7" />`;
+            });
+          }
+          const nextTokTxt = (lastProbe && lastProbe.top_next && lastProbe.top_next[0]) ? `「${lastProbe.top_next[0].token}」` : '新词';
+          const msg = isGenBus
+            ? `↻ 持续生成闭环：最左「节点 1」输入开头 → 最右「节点 8」输出框源源不断吐出后续文字（点击「⏹ 停止生成」才会停！）`
+            : '← 训练流：最右侧「节点 8」丢小说 / 语料进来 → RTX 4060 算 Loss 反向传播 ∂L/∂W，同时改写全部 W 矩阵！';
+          html += `<text x="${Math.round((sx + ex) / 2)}" y="${botY - 12}" text-anchor="middle" fill="${busCol}" font-size="14" font-weight="700">${msg}</text>`;
+          return;
+        }
+        let d = '', lx = 0, ly = 0;
+        if (w.vertical) {
+          const sx = ax + aw / 2, sy = ay + ah, ex = bx + bw / 2, ey = by;
+          d = `M ${sx} ${sy} C ${sx} ${(sy + ey) / 2}, ${ex} ${(sy + ey) / 2}, ${ex} ${ey}`;
+        } else {
+          const sx = ax + aw, sy = ay + ah / 2, ex = bx, ey = by + bh / 2;
+          const dx = Math.max(36, Math.abs(ex - sx) * 0.48);
+          d = `M ${sx} ${sy} C ${sx + dx} ${sy}, ${ex - dx} ${ey}, ${ex} ${ey}`;
+          lx = (sx + ex) / 2; ly = (sy + ey) / 2 - 7;
+        }
+        html += `<path d="${d}" fill="none" stroke="${col}" stroke-width="2.5" opacity="0.28" />`;
+        html += `<path d="${d}" fill="none" stroke="${col}" stroke-width="2.3" opacity="0.92" class="wire-flow" />`;
+        if (w.label) html += `<text x="${lx}" y="${ly}" text-anchor="middle" fill="${col}" font-size="11" font-weight="700">${w.label}</text>`;
+      });
+      svg.innerHTML = html;
+    }
+
+    (function bindPanZoomDrag() {
+      const vp = document.getElementById('viewport');
+      let dg = null;
+      vp.addEventListener('pointerdown', e => {
+        const hdr = e.target.closest('[data-drag]');
+        if (hdr) {
+          const el = document.getElementById(hdr.getAttribute('data-drag'));
+          dg = { type: 'node', el, sx: e.clientX, sy: e.clientY, ol: el.offsetLeft, ot: el.offsetTop };
+          vp.setPointerCapture(e.pointerId); return;
+        }
+        if (e.target.closest('button, input, textarea, select, label, [data-rowpick]')) return;
+        dg = { type: 'pan', sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y };
+        vp.classList.add('panning'); vp.setPointerCapture(e.pointerId);
+      });
+      vp.addEventListener('pointermove', e => {
+        if (!dg) return;
+        if (dg.type === 'pan') { view.x = dg.ox + (e.clientX - dg.sx); view.y = dg.oy + (e.clientY - dg.sy); applyTransform(); }
+        else {
+          if (Math.hypot(e.clientX - dg.sx, e.clientY - dg.sy) > 8) userDraggedNodes = true;
+          dg.el.style.left = Math.round(dg.ol + (e.clientX - dg.sx) / view.scale) + 'px';
+          dg.el.style.top = Math.round(dg.ot + (e.clientY - dg.sy) / view.scale) + 'px';
+          drawWires();
+        }
+      });
+      vp.addEventListener('pointerup', () => { dg = null; vp.classList.remove('panning'); });
+      vp.addEventListener('wheel', e => {
+        e.preventDefault();
+        const r = vp.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+        const ns = Math.max(0.26, Math.min(1.75, view.scale * (e.deltaY < 0 ? 1.1 : 0.91)));
+        view.x = mx - (mx - view.x) * (ns / view.scale);
+        view.y = my - (my - view.y) * (ns / view.scale);
+        view.scale = ns; applyTransform();
+      }, { passive: false });
+    })();
+
+    // =========================================================================
+    // 2. HELPERS & RENDERERS
+    // =========================================================================
+    function showToast(msg, isErr = false) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.borderColor = isErr ? 'var(--error)' : 'var(--primary)';
+      el.classList.remove('hidden');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, opts);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || '请求失败');
+      return data;
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function pulse(ids, cls = 'pulse-fwd', dt = 45) {
+      ids.forEach((id, i) => setTimeout(() => {
+        const el = document.getElementById(id); if (!el) return;
+        el.classList.add(cls); setTimeout(() => el.classList.remove(cls), 280);
+      }, i * dt));
+    }
+
+    function renderCompactMat(mat, rowLabels = null, hlRow = -1, colOffset = 0, compact = false) {
+      if (!mat || !mat.length) return `<div class="text-xs text-[var(--muted-foreground)]">等待模型初始化...</div>`;
+      const C = mat[0].length;
+      const lblW = compact ? '38px' : '42px';
+      const minCellW = compact ? '38px' : '40px';
+      let header = `<div class="grid gap-0.5 text-[10px] font-mono text-[var(--muted-foreground)] text-center" style="grid-template-columns:${rowLabels ? lblW + ' ' : ''}repeat(${C}, minmax(${minCellW}, 1fr))">
+        ${rowLabels ? '<div></div>' : ''}${Array.from({ length: C }, (_, c) => `<div>d${colOffset + c}</div>`).join('')}
+      </div>`;
+      return header + mat.map((row, r) => {
+        const isHl = r === hlRow;
+        return `<div class="grid gap-0.5 items-center" style="grid-template-columns:${rowLabels ? lblW + ' ' : ''}repeat(${C}, minmax(${minCellW}, 1fr))">
+          ${rowLabels ? `<div class="text-[10.5px] font-mono truncate ${isHl ? 'font-bold text-[var(--primary)]' : 'text-[var(--muted-foreground)]'}">${escapeHtml(rowLabels[r] || '')}</div>` : ''}
+          ${row.map(v => {
+            const bg = v >= 0 ? 'rgba(59,130,246,0.18)' : 'rgba(239,68,68,0.16)';
+            return `<div class="n-cell" style="background:${bg};${isHl ? 'border-color:var(--primary);font-weight:700;' : ''}">${v.toFixed(2)}</div>`;
+          }).join('')}
+        </div>`;
+      }).join('');
+    }
+
+    function drawLossChart() {
+      const cv = document.getElementById('lossCanvas');
+      const ctx = cv.getContext('2d');
+      const W = cv.width, H = cv.height;
+      ctx.fillStyle = cssVar('--content', '#242429'); ctx.fillRect(0, 0, W, H);
+      if (lossHistory.length < 2) {
+        ctx.fillStyle = cssVar('--muted-foreground', '#a1a1aa'); ctx.font = '12px system-ui, sans-serif';
+        ctx.fillText('点顶部「▶ 训 50 步」或「⚡ 训 300 步」看曲线', 12, H / 2 + 4); return;
+      }
+      const maxL = Math.max(0.6, ...lossHistory.map(x => Math.max(x.train_loss, x.val_loss)));
+      const drawLine = (key, col) => {
+        ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
+        lossHistory.forEach((v, i) => {
+          const x = 6 + (i / (lossHistory.length - 1)) * (W - 12);
+          const y = H - 8 - (v[key] / maxL) * (H - 16);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      };
+      drawLine('val_loss', cssVar('--primary', '#3b82f6'));
+      drawLine('train_loss', cssVar('--warning', '#f59e0b'));
+      ctx.fillStyle = cssVar('--muted-foreground', '#a1a1aa'); ctx.font = '10px ui-monospace, monospace';
+      ctx.fillText(`起 ${lossHistory[0].train_loss.toFixed(2)}`, 8, 13);
+      ctx.fillText(`现 ${lossHistory[lossHistory.length - 1].train_loss.toFixed(3)}`, W - 64, H - 6);
+    }
+
+    // =========================================================================
+    // 3. BACKEND SYNC & LIVE GPU FORWARD PROBE
+    // =========================================================================
+    async function refreshStatus(doProbe = true) {
+      const st = await api('/api/status');
+      lastStatus = st;
+      document.getElementById('gpuName').textContent = st.hardware.device === 'cuda' ? st.hardware.gpu_name.replace('NVIDIA GeForce ', '') : 'CPU';
+      document.getElementById('topChars').textContent = st.corpus.total_chars.toLocaleString();
+      document.getElementById('topVocab').textContent = st.tokenizer.vocab_size;
+      document.getElementById('topParams').textContent = st.model.num_params ? (st.model.num_params / 1e6).toFixed(2) + 'M' : '未建';
+
+      // Node 1 presets & docs
+      document.getElementById('presetBtns').innerHTML = st.presets.map(p =>
+        `<button onclick="loadPreset('${p.key}')" class="mini-btn">${p.name.replace('内置示例 · ', '')}</button>`
+      ).join('');
+      document.getElementById('tagOneHot').textContent = `BPE V=${st.tokenizer.vocab_size}`;
+      const merges = st.tokenizer.sample_merges || [];
+      document.getElementById('bpeMergesBox').innerHTML = merges.length
+        ? merges.slice(0, 20).map(m => `<span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] font-mono text-[11px]"><span class="text-[var(--muted-foreground)]">${escapeHtml(m.from)}→</span><strong style="color:var(--success)">${escapeHtml(m.token)}</strong><span class="text-[var(--muted-foreground)]">(${m.id})</span></span>`).join('')
+        : `<span class="text-[var(--muted-foreground)] text-[11px]">当前语料暂无重复 ≥2 次的词组，所有字按整字独立编号</span>`;
+      document.getElementById('docSummarySmall').textContent = `${st.corpus.total_chars.toLocaleString()} 字` + (st.corpus.combined_truncated ? ' (大文件仅预览前8000字，训练用全量)' : '');
+      const docBox = document.getElementById('docListBox');
+      if (docBox) {
+        docBox.innerHTML = st.corpus.docs.length
+          ? st.corpus.docs.map(d => `<div class="flex items-center justify-between gap-1 px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)] text-[11px]">
+              <span class="truncate font-mono" title="${escapeHtml(d.name)}">📄 ${escapeHtml(d.name)} <strong class="text-[var(--primary)]">(${d.chars.toLocaleString()}字)</strong></span>
+              <button onclick="delDoc('${d.id}')" class="mini-btn" style="padding:1px 6px;color:var(--error)">✕</button>
+            </div>`).join('')
+          : `<div class="text-[11px] text-[var(--muted-foreground)]">尚未丢入语料，可点上方上传小说 .txt 或直接粘贴</div>`;
+      }
+      const editor = document.getElementById('corpusEditor');
+      if (document.activeElement !== editor && st.corpus.combined_text !== undefined) {
+        editor.value = st.corpus.combined_text;
+      }
+      const ro = document.getElementById('trainSampleReadout');
+      if (ro) ro.textContent = document.getElementById('probeInput').value.trim() || '床前明月';
+
+      // Node 2 & Node 8 model summary (2-way synced!)
+      if (st.model.ready) {
+        const c = st.model.config;
+        ['cfgDModel', 'trDModel'].forEach(id => { const el = document.getElementById(id); if (el) el.value = c.d_model; });
+        ['cfgHeads', 'trHeads'].forEach(id => { const el = document.getElementById(id); if (el) el.value = c.n_heads; });
+        ['cfgLayers', 'trLayers'].forEach(id => { const el = document.getElementById(id); if (el) el.value = c.n_layers; });
+        ['cfgSeqLen', 'trSeqLen'].forEach(id => { const el = document.getElementById(id); if (el) el.value = c.max_seq_len; });
+        const trSum = document.getElementById('trArchSummary');
+        if (trSum) trSum.textContent = `d=${c.d_model} · ${c.n_heads}头(d_k=${c.d_head}) · ${c.n_layers}层 · ${(st.model.num_params / 1e6).toFixed(2)}M`;
+        document.getElementById('tagX').textContent = `W_tok [${c.vocab_size}×${c.d_model}]`;
+        document.getElementById('archMiniInfo').textContent =
+          `参数 ${(st.model.num_params / 1e6).toFixed(2)}M · H=${c.n_heads}(d_k=${c.d_head}) · L=${c.n_layers} · d_ff=${c.d_ff}`;
+        document.getElementById('tagQ').textContent = `[T×${c.d_model}]@[${c.d_model}×${c.d_model}]`;
+        document.getElementById('tagK').textContent = `[T×${c.d_model}]@[${c.d_model}×${c.d_model}]`;
+        document.getElementById('tagV').textContent = `[T×${c.d_model}]@[${c.d_model}×${c.d_model}]`;
+        document.getElementById('tagFfn').textContent = `${c.d_model}→${c.d_ff}→${c.d_model}`;
+        document.getElementById('tagLm').textContent = `[T×${c.d_model}]@[${c.d_model}×${c.vocab_size}]`;
+      }
+
+      // Training stats
+      lossHistory = st.training.history || [];
+      document.getElementById('stepBadge').textContent = `Step ${st.training.global_step}`;
+      if (lossHistory.length > 0) {
+        const l = lossHistory[lossHistory.length - 1];
+        document.getElementById('kpiLoss').textContent = l.train_loss.toFixed(3);
+        document.getElementById('kpiVal').textContent = l.val_loss.toFixed(3);
+        document.getElementById('kpiTps').textContent = l.tok_per_sec.toLocaleString();
+        document.getElementById('kpiVram').textContent = l.vram_mb + 'M';
+      }
+      setTrainUI(st.training.is_running);
+      drawLossChart();
+
+      // Checkpoints
+      document.getElementById('ckptList').innerHTML = st.checkpoints.length
+        ? st.checkpoints.map(c => `<div class="flex items-center justify-between px-2 py-1 rounded bg-[var(--content)] border border-[var(--border)]">
+            <span class="font-mono">${escapeHtml(c.name)}.pt (${c.size_kb}KB)</span>
+            <button onclick="loadCkpt('${escapeHtml(c.name)}')" class="mini-btn">加载</button>
+          </div>`).join('')
+        : `<div class="text-[var(--muted-foreground)]">暂无存档</div>`;
+
+      if (doProbe && st.model.ready) await runProbe(false);
+      drawWires();
+    }
+
+    function debouncedProbe() { clearTimeout(probeTimer); probeTimer = setTimeout(() => runProbe(true), 220); }
+    function pickFocusRow(r) { focusRowIdx = r; if (lastProbe) renderProbe(lastProbe); }
+
+    async function runProbe(animate = true) {
+      const text = document.getElementById('probeInput').value.trim();
+      if (!text) return;
+      try {
+        const r = await api('/api/model/inspect_forward', {
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ text })
+        });
+        lastProbe = r;
+        if (focusRowIdx >= r.tokens.length) focusRowIdx = r.tokens.length - 1;
+        renderProbe(r);
+        if (animate) pulse(['node-text', 'node-embed', 'node-q', 'node-k', 'node-v', 'node-head0', 'node-head1', 'node-blend', 'node-ffn', 'node-lmhead'], 'pulse-fwd', 40);
+      } catch (_) {}
+    }
+
+    function renderProbe(r) {
+      const S = r.tokens.length;
+      const D = r.d_model, V = r.vocab_size, dff = r.d_ff;
+      const H = r.n_heads, dh = r.d_head;
+      curNumHeads = H;
+      const lbls = r.tokens.map(t => t.replace('<BOS>', 'BOS'));
+
+      // Update Top Domino Matrix Shape Relay Bar (explicitly marking RMSNorm & Softmax!)
+      document.getElementById('relaySteps').innerHTML = [
+        ['node-text', `1. 分词 [${S}]`, 'var(--chart-1)'],
+        ['node-embed', `2. X→RMSNorm① [${S}×${D}]`, 'var(--chart-2)'],
+        ['node-q', `3. Q/K/V [${S}×${D}]`, 'var(--primary)'],
+        ['node-split0', `3S. ✂切${H}头 (${H*3}张)`, 'var(--chart-1)'],
+        ['node-head0', `4. Q@Kᵀ→Mask(-∞)→Softmax①→Y`, 'var(--success)'],
+        ['node-blend', `5. Concat→W_O→RMSNorm②`, 'var(--success)'],
+        ['node-ffn', `6. SwiGLU→RMSNorm③`, 'var(--chart-4)'],
+        ['node-lmhead', `7. Logits→Softmax② [${S}×${V}]`, 'var(--success)'],
+        ['node-loss', `8. 反传 / 生成`, 'var(--warning)']
+      ].map(([nid, label, col], idx) =>
+        `${idx > 0 ? '<span class="text-[var(--muted-foreground)]">→</span>' : ''}<button onclick="focusNode('${nid}')" class="relay-chip" style="color:${col}">${label}</button>`
+      ).join('');
+
+      // Live MatMul Domino Rule Cards inside EVERY node
+      const splitSummary = Array.from({ length: H }, (_, h) =>
+        `<span style="color:var(${HEAD_COLORS[h % HEAD_COLORS.length]})">头${h}(d${h*dh}..d${(h+1)*dh-1})</span>`
+      ).join(' ✂ ');
+      document.getElementById('embedRuleBox').innerHTML =
+        `<div><strong>怎么来的：</strong>按 ${S} 个编号直接从词表大矩阵 <code>W_tok [${V}×${D}]</code> 抽出 ${S} 行 → <strong>X [${S}×${D}]</strong>（每行就是 1 个词的 ${D} 维坐标）。</div>`;
+      document.getElementById('ruleQ').innerHTML =
+        `<div><strong>矩阵怎么乘：</strong>X [<strong>${S}</strong>×<span class="dim-cancel">${D}</span>] @ W_Q [<span class="dim-cancel">${D}</span>×<strong>${D}</strong>] = <strong>Q [${S}×${D}]</strong> → 拆成 ${H} 份：${splitSummary}</div>`;
+      document.getElementById('ruleK').innerHTML =
+        `<div><strong>矩阵怎么乘：</strong>X [<strong>${S}</strong>×<span class="dim-cancel">${D}</span>] @ W_K [<span class="dim-cancel">${D}</span>×<strong>${D}</strong>] = <strong>K [${S}×${D}]</strong> → 拆成 ${H} 份：${splitSummary}</div>`;
+      document.getElementById('ruleV').innerHTML =
+        `<div><strong>矩阵怎么乘：</strong>X [<strong>${S}</strong>×<span class="dim-cancel">${D}</span>] @ W_V [<span class="dim-cancel">${D}</span>×<strong>${D}</strong>] = <strong>V [${S}×${D}]</strong> → 拆成 ${H} 份：${splitSummary}</div>`;
+
+      document.getElementById('tagBlend').textContent = `Concat [${S}×${D}]`;
+      const yNames = Array.from({ length: H }, (_, h) => `Y<sub>${h}</sub>`).join(' | ');
+      document.getElementById('ruleBlend').innerHTML =
+        `<div><strong>${H} 轨汇合：</strong>把左边 ${H} 个头各自算出的 [${S}×${dh}] <strong>左右粘回 [${yNames}] → [${S}×${D}]</strong> → 乘 W<sub>O</sub> [${D}×${D}] 综合会诊 → + X！</div>`;
+      document.getElementById('ruleFfn').innerHTML =
+        `<div><strong>先扩宽再压回：</strong>[<strong>${S}</strong>×<span class="dim-cancel">${D}</span>]@W<sub>g/u</sub>[<span class="dim-cancel">${D}</span>×<strong>${dff}</strong>] → [<strong>${S}</strong>×<span class="dim-cancel">${dff}</span>]@W<sub>d</sub>[<span class="dim-cancel">${dff}</span>×<strong>${D}</strong>] = <strong>[${S}×${D}]</strong>（循环 ${r.n_layers} 层得 H）</div>`;
+      document.getElementById('ruleLm').innerHTML =
+        `<div><strong>生成时只做 1 次「1行 × 整张词表」：</strong><br/>h<sub>last</sub> [<strong>1</strong> × <span class="dim-cancel">${D}</span>] @ W_tokᵀ [<span class="dim-cancel">${D}</span> × <strong>${V}</strong>] = <strong>Logits [1 × ${V}]</strong>（给全词表 ${V} 个词挨个打分！）</div>`;
+
+      document.getElementById('xFullLabel').textContent = r.is_complete
+        ? `完整矩阵 X = W_tok[ids] [${S} × ${D}]（100%全显）：`
+        : `矩阵 X [${S} × ${D}]（显示前 ${r.shown_d} 维）：`;
+
+      // Node 1: Byte-Level BPE Token ID chips
+      document.getElementById('idChips').innerHTML = r.tokens.map((t, i) =>
+        `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-mono text-[11px]">${escapeHtml(t)}→<strong style="color:var(--chart-1)">${r.ids[i]}</strong></span>`
+      ).join('');
+
+      // Node 2, 3A/3B/3C, 5, 6: Complete GPU Matrices + ALL 3 RMSNorms + Per-Head Y0/Y1 + Concat + Gate/Up/Mul!
+      document.getElementById('matXBox').innerHTML = renderCompactMat(r.x_slice, lbls, focusRowIdx);
+      document.getElementById('rms1Box').innerHTML = `各行均方根 RMS(x): ` + (r.rms1_vals || []).map((v, i) => `<span>${escapeHtml(lbls[i])}=${v}</span>`).join(' · ');
+      document.getElementById('matXN1Box').innerHTML = renderCompactMat(r.x_n1_slice, lbls, focusRowIdx);
+
+      // Helper to render multi-color split Q/K/V matrices (2 colors for 2 heads, 4 colors for 4 heads!)
+      function renderSplitHeadMat(mat, rowLabels, dhVal) {
+        if (!mat || !mat.length) return '';
+        const C = mat[0].length;
+        let h = `<div class="grid gap-0.5 text-[10px] font-mono text-center" style="grid-template-columns:42px repeat(${C}, minmax(40px, 1fr))"><div></div>` +
+          Array.from({ length: C }, (_, c) => {
+            const hi = Math.floor(c / dhVal);
+            const col = `var(${HEAD_COLORS[hi % HEAD_COLORS.length]})`;
+            return `<div style="color:${col}">${(c > 0 && c % dhVal === 0) ? '✂' : ''}d${c}</div>`;
+          }).join('') + `</div>`;
+        h += mat.map((row, ri) => `<div class="grid gap-0.5 items-center" style="grid-template-columns:42px repeat(${C}, minmax(40px, 1fr))">
+          <div class="text-[10.5px] font-mono truncate ${ri===focusRowIdx ? 'font-bold text-[var(--primary)]' : 'text-[var(--muted-foreground)]'}">${escapeHtml(rowLabels[ri] || '')}</div>
+          ${row.map((v, ci) => {
+            const hi = Math.floor(ci / dhVal);
+            const col = `var(${HEAD_COLORS[hi % HEAD_COLORS.length]})`;
+            return `<div class="n-cell" style="border-color:${col};background:${v>=0?'rgba(59,130,246,0.16)':'rgba(239,68,68,0.14)'}">${v.toFixed(2)}</div>`;
+          }).join('')}
+        </div>`).join('');
+        return h;
+      }
+
+      document.getElementById('matWQBox').innerHTML = renderCompactMat(r.wq_slice);
+      document.getElementById('matQBox').innerHTML = renderSplitHeadMat(r.q_slice, lbls, dh);
+      document.getElementById('matWKBox').innerHTML = renderCompactMat(r.wk_slice);
+      document.getElementById('matKBox').innerHTML = renderSplitHeadMat(r.k_slice, lbls, dh);
+      document.getElementById('matWVBox').innerHTML = renderCompactMat(r.wv_slice);
+      document.getElementById('matVBox').innerHTML = renderSplitHeadMat(r.v_slice, lbls, dh);
+
+      // DYNAMICALLY GENERATE ALL H SPLIT NODES (3S-0..H-1: total H*3 matrices!) & ALL H HEAD NODES (4-0..H-1)!
+      const sliceCols = (m, c0, c1) => m.map(row => row.slice(c0, c1));
+      const hd = r.head_details || [];
+
+      function buildHeadGrid(hObj, accentRgb, mode) {
+        // mode: 'unmasked' (raw Q@K^T before -inf) | 'masked' (raw + -inf upper triangle) | 'pct' (after Softmax①)
+        let ag = `<div class="grid gap-0.5 font-mono text-[10px] text-center" style="grid-template-columns: 42px repeat(${S}, minmax(38px, 1fr))">`;
+        ag += `<div class="text-[var(--muted-foreground)]">Q\\K</div>` + lbls.map(l => `<div class="text-[var(--muted-foreground)] truncate">${escapeHtml(l.slice(0, 3))}</div>`).join('');
+        for (let i = 0; i < S; i++) {
+          const isSel = i === focusRowIdx;
+          ag += `<div data-rowpick="${i}" onclick="pickFocusRow(${i})" class="cursor-pointer rounded py-1 font-bold truncate" style="background:${isSel ? 'var(--primary)' : 'var(--card)'};color:${isSel ? 'var(--primary-foreground)' : 'var(--foreground)'}">${escapeHtml(lbls[i])}</div>`;
+          for (let j = 0; j < S; j++) {
+            if (mode === 'unmasked') {
+              const sc = hObj.scores[i][j];
+              const isFut = j > i;
+              const bg = isFut ? 'rgba(239,68,68,0.22)' : (sc >= 0 ? 'rgba(59,130,246,0.24)' : 'rgba(148,163,184,0.16)');
+              const bd = isFut ? '1px dashed var(--error)' : (isSel ? '1px solid var(--primary)' : '1px solid transparent');
+              ag += `<div data-rowpick="${i}" onclick="pickFocusRow(${i})" class="cursor-pointer rounded py-1 font-bold" style="background:${bg};border:${bd}" title="${isFut ? '未来词：下一步将被掩码盖成 -∞' : '可见词原始分'}">${sc.toFixed(2)}</div>`;
+            } else if (j > i) {
+              ag += `<div class="rounded py-1 font-bold" style="background:var(--background);color:${mode === 'masked' ? 'var(--error)' : 'var(--muted-foreground)'};opacity:${mode === 'masked' ? '0.9' : '0.45'}">${mode === 'masked' ? '-∞' : '0%'}</div>`;
+            } else if (mode === 'pct') {
+              const p = hObj.attn[i][j];
+              const alpha = (0.12 + Math.pow(p, 0.6) * 0.78).toFixed(2);
+              ag += `<div data-rowpick="${i}" onclick="pickFocusRow(${i})" class="cursor-pointer rounded py-1 font-bold" style="background:rgba(${accentRgb},${alpha});border:${isSel ? '1px solid var(--primary)' : '1px solid transparent'}">${Math.round(p * 100)}%</div>`;
+            } else {
+              const sc = hObj.scores[i][j];
+              const bg = sc >= 0 ? 'rgba(59,130,246,0.28)' : 'rgba(239,68,68,0.18)';
+              ag += `<div data-rowpick="${i}" onclick="pickFocusRow(${i})" class="cursor-pointer rounded py-1 font-bold" style="background:${bg};border:${isSel ? '1px solid var(--primary)' : '1px solid transparent'}">${sc.toFixed(2)}</div>`;
+            }
+          }
+        }
+        return ag + '</div>';
+      }
+
+      function transpose2D(mat) {
+        if (!mat || !mat.length) return [];
+        const R = mat.length, C = mat[0].length;
+        return Array.from({ length: C }, (_, c) => Array.from({ length: R }, (_, r) => mat[r][c]));
+      }
+
+      const fIdx = Math.min(focusRowIdx, S - 1);
+      const splitW = Math.max(250, 58 + Math.max(dh, S) * 40);
+      let splitHtml = '', headHtml = '';
+      for (let h = 0; h < H; h++) {
+        const colVar = `var(${HEAD_COLORS[h % HEAD_COLORS.length]})`;
+        const rgb = HEAD_RGBS[h % HEAD_RGBS.length];
+        const c0 = h * dh, c1 = (h + 1) * dh;
+        const rng = `d${c0}..d${c1 - 1}`;
+        const hObj = hd[h];
+        const kSub = sliceCols(r.k_slice, c0, c1);
+        const kSubT = transpose2D(kSub);
+        const ktRowLbls = Array.from({ length: dh }, (_, idx) => `d${c0 + idx}`);
+
+        let sm1Trace = '';
+        if (hObj) {
+          const rawRow = Array.from({ length: S }, (_, j) => j > fIdx ? '-∞' : hObj.scores[fIdx][j].toFixed(2));
+          const pctRow = Array.from({ length: S }, (_, j) => j > fIdx ? '0%' : Math.round(hObj.attn[fIdx][j] * 100) + '%');
+          sm1Trace = `
+            <div class="p-1.5 rounded-lg bg-[var(--content)] border border-[var(--success)]/70 font-mono text-[10.5px] space-y-0.5 leading-snug">
+              <div class="font-bold" style="color:var(--success)">📍 Softmax①（主角「${escapeHtml(lbls[fIdx])}」行，e<sup>s</sup> / ∑e<sup>s</sup>）：</div>
+              <div class="text-[var(--muted-foreground)] truncate">原始+掩码: [${rawRow.join(', ')}] → <strong style="color:var(--success)">[${pctRow.join(', ')}]</strong></div>
+            </div>`;
+        }
+
+        // Render K_h^T with token names as columns!
+        let ktHtml = `<div class="grid gap-0.5 text-[10px] font-mono text-[var(--muted-foreground)] text-center" style="grid-template-columns:34px repeat(${S}, minmax(36px, 1fr))"><div></div>` +
+          lbls.map(l => `<div class="truncate">${escapeHtml(l.slice(0,3))}</div>`).join('') + `</div>`;
+        ktHtml += kSubT.map((row, ri) => `<div class="grid gap-0.5 items-center" style="grid-template-columns:34px repeat(${S}, minmax(36px, 1fr))">
+          <div class="text-[10px] font-mono text-[var(--muted-foreground)]">${ktRowLbls[ri]}</div>
+          ${row.map(v => `<div class="n-cell" style="background:${v>=0?'rgba(59,130,246,0.16)':'rgba(239,68,68,0.14)'}">${v.toFixed(2)}</div>`).join('')}
+        </div>`).join('');
+
+        splitHtml += `
+          <div id="node-split${h}" class="node-card" style="left:1520px; top:${24 + h*460}px; width:${Math.min(420, splitW)}px; border-color:${colVar};">
+            <div class="node-header" data-drag="node-split${h}">
+              <span class="font-bold text-xs" style="color:${colVar}">3S-${h}. ✂ 切出头 ${h} (${rng})</span>
+              <span class="shape-tag">[${S}×${dh}]</span>
+            </div>
+            <div class="node-body">
+              <div class="text-[11px] text-[var(--muted-foreground)]">无乘法，切出第 ${h+1}/${H} 份（并把 K<sub>${h}</sub> 竖转置为 K<sub>${h}</sub>ᵀ）：</div>
+              <div class="space-y-1 overflow-x-auto">
+                <div class="text-[10.5px] font-mono font-bold" style="color:${colVar}">① Q<sub>${h}</sub> [${S}×${dh}]：</div>
+                ${renderCompactMat(sliceCols(r.q_slice, c0, c1), lbls, focusRowIdx, c0, true)}
+                <div class="text-[10.5px] font-mono font-bold pt-0.5" style="color:${colVar}">② K<sub>${h}</sub>ᵀ（已转置 [${dh}×${S}]，用来乘 Q<sub>${h}</sub>）：</div>
+                ${ktHtml}
+                <div class="text-[10.5px] font-mono font-bold pt-0.5" style="color:${colVar}">③ V<sub>${h}</sub> [${S}×${dh}]：</div>
+                ${renderCompactMat(sliceCols(r.v_slice, c0, c1), lbls, focusRowIdx, c0, true)}
+              </div>
+            </div>
+          </div>`;
+
+        const vSub = sliceCols(r.v_slice, c0, c1);
+        let yProof = '';
+        if (hObj) {
+          const terms = Array.from({ length: fIdx + 1 }, (_, j) =>
+            `${Math.round(hObj.attn[fIdx][j] * 100)}%×(${vSub[j][0].toFixed(2)})`
+          ).join(' + ');
+          yProof = `<div class="p-1.5 rounded bg-[var(--content)] border border-[var(--border)] font-mono text-[10px] text-[var(--muted-foreground)] break-all">
+            例：Y<sub>${h}</sub>[「${escapeHtml(lbls[fIdx])}」, d${c0}] = ${terms} = <strong style="color:${colVar}">${hObj.y[fIdx][0].toFixed(2)}</strong>（百分比 × 正负V → 变回正负实数！）
+          </div>`;
+        }
+
+        headHtml += `
+          <div id="node-head${h}" class="node-card" style="left:1950px; top:${24 + h*460}px; width:472px; border-color:${colVar};">
+            <div class="node-header" data-drag="node-head${h}">
+              <span class="font-bold text-xs" style="color:${colVar}">4-${h}. 头 ${h} 完整 4 步 (${rng})</span>
+              <span class="shape-tag">Y<sub>${h}</sub> [${S}×${dh}]</span>
+            </div>
+            <div class="node-body">
+              <div class="space-y-1">
+                <div class="text-[10.5px] font-mono font-bold" style="color:var(--chart-1)">① 原始点积打分 Scores = Q<sub>${h}</sub>@K<sub>${h}</sub>ᵀ÷√${dh}（还没盖 -∞，红虚框=未来词）：</div>
+                <div class="p-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] overflow-x-auto">${hObj ? buildHeadGrid(hObj, rgb, 'unmasked') : ''}</div>
+              </div>
+
+              <div class="text-center font-mono text-[11px] font-bold" style="color:var(--error)">⬇ 加因果掩码 Mask：把右上角红虚框未来词全部盖成 -∞（防偷看）</div>
+
+              <div class="space-y-1">
+                <div class="text-[10.5px] font-mono font-bold" style="color:var(--error)">② 掩码后打分矩阵 Scores + Mask [${S}×${S}]：</div>
+                <div class="p-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] overflow-x-auto">${hObj ? buildHeadGrid(hObj, rgb, 'masked') : ''}</div>
+              </div>
+
+              <div class="text-center font-mono text-[11px] font-bold" style="color:var(--success)">⬇ 📍 先过 Softmax① (e<sup>s</sup>/∑e<sup>s</sup>)！夹在乘 V 之前，右上 e<sup>-∞</sup>=0%</div>
+              ${sm1Trace}
+
+              <div class="space-y-1">
+                <div class="text-[10.5px] font-mono font-bold" style="color:var(--success)">③ 注意力百分比矩阵 Attn<sub>${h}</sub> = Softmax①(Scores+Mask) [${S}×${S}]：</div>
+                <div class="p-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] overflow-x-auto">${hObj ? buildHeadGrid(hObj, rgb, 'pct') : ''}</div>
+              </div>
+
+              <div class="text-center font-mono text-[11px] font-bold" style="color:${colVar}">⬇ 最后拿百分比乘带正负号的 V<sub>${h}</sub> [${S}×${dh}] → 得到融合后的实数矩阵</div>
+
+              <div class="space-y-1">
+                <div class="text-[10.5px] font-mono font-bold" style="color:${colVar}">④ 头输出矩阵 Y<sub>${h}</sub> = Attn<sub>${h}</sub> @ V<sub>${h}</sub> [${S}×${dh}]：</div>
+                <div class="overflow-x-auto">${hObj ? renderCompactMat(hObj.y, lbls, focusRowIdx, c0, true) : ''}</div>
+                ${yProof}
+              </div>
+            </div>
+          </div>`;
+      }
+      document.getElementById('dynamicSplitNodes').innerHTML = splitHtml;
+      document.getElementById('dynamicHeadNodes').innerHTML = headHtml;
+
+      // Node 5: Blending Story across ALL H heads + H-color Concat!
+      const storyLines = hd.map((hObj, hi) => {
+        const col = `var(${HEAD_COLORS[hi % HEAD_COLORS.length]})`;
+        const pts = Array.from({ length: fIdx + 1 }, (_, j) => `<strong style="color:${col}">${Math.round(hObj.attn[fIdx][j]*100)}%</strong>·v${hi}(${escapeHtml(lbls[j])})`).join(' + ');
+        return `<div class="mt-0.5 text-[11px]"><span style="color:${col}">头${hi}(${hObj.col_range})</span> = ${pts}</div>`;
+      }).join('');
+      document.getElementById('blendStoryBox').innerHTML =
+        `<div>主角「<strong>${escapeHtml(lbls[fIdx])}</strong>」${H} 个头各自搬运后左右粘回一行：</div>` + storyLines;
+
+      // Visual H-color-coded Concat(Y0 | Y1 | ... | Y_{H-1}) in Node 5!
+      if (r.concat_y_slice && r.concat_y_slice.length) {
+        const C = r.concat_y_slice[0].length;
+        let ch = `<div class="grid gap-0.5 text-[10px] font-mono text-center" style="grid-template-columns:44px repeat(${C}, minmax(40px, 1fr))"><div></div>` +
+          Array.from({ length: C }, (_, c) => {
+            const hi = Math.floor(c / dh);
+            const col = `var(${HEAD_COLORS[hi % HEAD_COLORS.length]})`;
+            return `<div style="color:${col}">H${hi}:d${c}</div>`;
+          }).join('') + `</div>`;
+        ch += r.concat_y_slice.map((row, ri) => `<div class="grid gap-0.5 items-center" style="grid-template-columns:44px repeat(${C}, minmax(40px, 1fr))">
+          <div class="text-[11px] font-mono truncate text-[var(--muted-foreground)]">${escapeHtml(lbls[ri] || '')}</div>
+          ${row.map((v, ci) => {
+            const hi = Math.floor(ci / dh);
+            const col = `var(${HEAD_COLORS[hi % HEAD_COLORS.length]})`;
+            return `<div class="n-cell" style="border-color:${col};background:${v>=0?'rgba(59,130,246,0.16)':'rgba(239,68,68,0.14)'}">${v.toFixed(2)}</div>`;
+          }).join('')}
+        </div>`).join('');
+        document.getElementById('matConcatYBox').innerHTML = ch;
+      }
+
+      document.getElementById('matWOBox').innerHTML = renderCompactMat(r.wo_slice);
+      document.getElementById('matAttnOutBox').innerHTML = renderCompactMat(r.attn_out_slice, lbls, focusRowIdx);
+      document.getElementById('matYBox').innerHTML = renderCompactMat(r.x_mid_slice, lbls, focusRowIdx);
+      document.getElementById('rms2Box').innerHTML = `各行均方根 RMS(X_mid): ` + (r.rms2_vals || []).map((v, i) => `<span>${escapeHtml(lbls[i])}=${v}</span>`).join(' · ');
+      document.getElementById('matXN2Box').innerHTML = renderCompactMat(r.x_n2_slice, lbls, focusRowIdx);
+
+      document.getElementById('matFfnGateBox').innerHTML = renderCompactMat(r.ffn_gate_slice, lbls, focusRowIdx);
+      document.getElementById('matFfnUpBox').innerHTML = renderCompactMat(r.ffn_up_slice, lbls, focusRowIdx);
+      document.getElementById('matFfnMidBox').innerHTML = renderCompactMat(r.ffn_mid_slice, lbls, focusRowIdx);
+      document.getElementById('matFfnDownBox').innerHTML = renderCompactMat(r.ffn_down_slice, lbls, focusRowIdx);
+      document.getElementById('matHRawBox').innerHTML = renderCompactMat(r.h_raw_slice, lbls, focusRowIdx);
+      document.getElementById('rms3Box').innerHTML = `各行均方根 RMS(H_raw): ` + (r.rms3_vals || []).map((v, i) => `<span>${escapeHtml(lbls[i])}=${v}</span>`).join(' · ');
+      document.getElementById('matHBox').innerHTML = renderCompactMat(r.h_slice, lbls, focusRowIdx);
+
+      // Node 7: Concrete 4-Step Next-Token Pipeline!
+      // Step ①: Isolate ONLY the last row h_last [1 x D] from H [T x D]
+      const lastIdx = S - 1;
+      const lastTokLbl = lbls[lastIdx];
+      const hLastRow = r.h_slice[lastIdx];
+      document.getElementById('hLastExplain').innerHTML =
+        `上面 SwiGLU 输出了 <strong>${S} 行</strong>（第 0~${Math.max(0, lastIdx - 1)} 行生成时全丢掉），<strong>只拿最后 1 行「${escapeHtml(lastTokLbl)}」</strong>——它已经通过多头注意力吃进了前 ${S} 个词的全部语义！`;
+      document.getElementById('matHLastBox').innerHTML = renderCompactMat([hLastRow], [lastTokLbl], 0, 0, true);
+
+      // Step ②: Render REAL Dictionary Rows [Top6 Words × D] (click ANY word!) + Face-to-Face 3-Row Dot-Product Visualizer!
+      const topCols = r.logits_top_cols || [];
+      const topColIds = r.top6_col_ids || [];
+      const vcEl = document.getElementById('vocabCountInLm');
+      if (vcEl) vcEl.textContent = V;
+      if (r.wtok_top6_t && topCols.length) {
+        if (selectedDictCandIdx >= topCols.length) selectedDictCandIdx = 0;
+        renderDictDotVisualizer(r);
+      }
+
+      // Step ③: Interactive Logits -> ÷ Temp -> Top-K Mask(-∞) -> Softmax②
+      renderStep3Sampling(r);
+
+      // Step ④: Visual Token Chain + Append Preview + Live Step Button
+      const bestNext = (r.top_next && r.top_next[0]) ? r.top_next[0] : null;
+      const isEosNext = bestNext && bestNext.id === r.eos_id;
+      document.getElementById('loopRoundBadge').textContent = `当前 T=${S} · 第 ${loopRound} 轮`;
+      let chainHtml = lbls.map(t => `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escapeHtml(t)}</span>`).join('');
+      if (bestNext) {
+        chainHtml += `<span class="font-bold px-0.5" style="color:var(--success)">+</span>`;
+        chainHtml += `<span class="px-2 py-0.5 rounded font-bold border" style="background:rgba(34,197,94,0.2);border-color:var(--success);color:var(--success)">${escapeHtml(bestNext.token)} (ID=${bestNext.id})</span>`;
+        chainHtml += `<span class="text-[var(--muted-foreground)] ml-1">→ ${isEosNext ? '🛑 抽中结束符，停止说话！' : `送回节点 1 变 ${S + 1} 个词！`}</span>`;
+        const btn = document.getElementById('btnStepAppend');
+        btn.textContent = isEosNext
+          ? `🛑 下一词是 <EOS>（已完成整句！）`
+          : `🎬 演练接 1 个词：把「${bestNext.token}」粘回节点 1！`;
+        btn.disabled = isEosNext;
+      }
+      document.getElementById('appendChainBox').innerHTML = chainHtml;
+
+      // Collapsible Training-Mode [T x Top6] Logits & Softmax② Probs matrices
+      if (r.logits_mat && topCols.length) {
+        const makeNamedMat = (mat, isPct) => {
+          let h = `<div class="grid gap-0.5 text-[10px] font-mono text-[var(--muted-foreground)] text-center" style="grid-template-columns:40px repeat(${topCols.length}, minmax(38px, 1fr))"><div></div>` +
+            topCols.map(c => `<div class="truncate font-bold text-[var(--foreground)]">${escapeHtml(c)}</div>`).join('') + `</div>`;
+          h += mat.map((row, ri) => `<div class="grid gap-0.5 items-center" style="grid-template-columns:40px repeat(${topCols.length}, minmax(38px, 1fr))">
+            <div class="text-[10px] font-mono truncate ${ri===lastIdx?'font-bold text-[var(--success)]':'text-[var(--muted-foreground)]'}">${escapeHtml(lbls[ri]||'')}</div>
+            ${row.map(v => isPct
+              ? `<div class="n-cell" style="background:rgba(34,197,94,${(0.08 + Math.pow(v, 0.6)*0.75).toFixed(2)})">${Math.round(v*100)}%</div>`
+              : `<div class="n-cell" style="background:${v>=0?'rgba(245,158,11,0.2)':'rgba(239,68,68,0.15)'}">${v.toFixed(1)}</div>`
+            ).join('')}
+          </div>`).join('');
+          return h;
+        };
+        document.getElementById('matLogitsBox').innerHTML = makeNamedMat(r.logits_mat, false);
+        document.getElementById('matProbsBox').innerHTML = makeNamedMat(r.probs_mat, true);
+      }
+
+      updateParamStateBadges();
+      scheduleAutoLayout(false, false);
+    }
+
+    function pickDictCand(ci) {
+      selectedDictCandIdx = ci;
+      if (lastProbe) renderDictDotVisualizer(lastProbe);
+    }
+
+    function renderDictDotVisualizer(r) {
+      const topCols = r.logits_top_cols || [];
+      const topColIds = r.top6_col_ids || [];
+      const lastIdx = r.tokens.length - 1;
+      const lastTokLbl = r.tokens[lastIdx].replace('<BOS>', 'BOS');
+      const hLastRow = r.h_slice[lastIdx];
+      const Dshow = r.wtok_top6_t.length;
+      const V = r.vocab_size;
+
+      // Build horizontal dictionary rows: each row is 1 candidate word from W_tok [1 x D] + its computed score!
+      const dictRows = topCols.map((tok, ci) => ({
+        tok,
+        id: topColIds[ci],
+        vec: r.wtok_top6_t.map(row => row[ci]),
+        score: r.logits_mat[lastIdx][ci],
+      }));
+
+      const gridTpl = `grid-template-columns:56px repeat(${Dshow}, minmax(34px, 1fr)) 48px`;
+      let listHtml = `<div class="grid gap-0.5 text-[10px] font-mono text-[var(--muted-foreground)] text-center" style="${gridTpl}">
+        <div>词库词</div>
+        ${Array.from({ length: Dshow }, (_, d) => `<div>d${d}</div>`).join('')}
+        <div style="color:var(--chart-3)">总分</div>
+      </div>`;
+      listHtml += dictRows.map((item, ci) => {
+        const isSel = ci === selectedDictCandIdx;
+        return `<div data-rowpick="dict-${ci}" onclick="pickDictCand(${ci})" class="grid gap-0.5 items-center cursor-pointer rounded p-0.5 transition-colors" style="${gridTpl};${isSel ? 'background:rgba(245,158,11,0.16);outline:1.5px solid var(--chart-3);' : ''}">
+          <div class="text-[10.5px] font-mono truncate font-bold" style="color:${ci===0?'var(--success)':(isSel?'var(--chart-3)':'var(--foreground)')}" title="点击演示「${escapeHtml(item.tok)}」和 h_last 的逐格乘法">
+            ${isSel ? '👉' : ''}${escapeHtml(item.tok)}
+          </div>
+          ${item.vec.map(v => `<div class="n-cell" style="background:${v>=0?'rgba(245,158,11,0.14)':'rgba(239,68,68,0.12)'}">${v.toFixed(2)}</div>`).join('')}
+          <div class="n-cell font-bold" style="background:${ci===0?'rgba(34,197,94,0.25)':'rgba(245,158,11,0.22)'};border-color:${ci===0?'var(--success)':'var(--chart-3)'}">${item.score.toFixed(2)}</div>
+        </div>`;
+      }).join('');
+      listHtml += `<div class="text-[10px] font-mono text-[var(--muted-foreground)] pt-0.5 text-right">...（GPU 同时对词库剩下 ${Math.max(0, V - topCols.length)} 个词也做一模一样的乘法！）</div>`;
+      document.getElementById('matWTokTBox').innerHTML = listHtml;
+
+      // Face-to-Face 3-Row Column-Aligned Dot Product Box for the selected dictionary word!
+      const sel = dictRows[selectedDictCandIdx] || dictRows[0];
+      const prods = sel.vec.map((wv, d) => hLastRow[d] * wv);
+      const sumProd = prods.reduce((a, b) => a + b, 0);
+      const calcTpl = `grid-template-columns:68px repeat(${Dshow}, minmax(34px, 1fr))`;
+
+      const proofHtml = `
+        <div class="flex flex-wrap items-center justify-between gap-1">
+          <span class="font-bold" style="color:var(--chart-3)">🔍 面对面拆解：h_last(「${escapeHtml(lastTokLbl)}」) × 词库「${escapeHtml(sel.tok)}」(ID=${sel.id})</span>
+          <span class="text-[10px] text-[var(--muted-foreground)]">同列上下相乘再全加</span>
+        </div>
+        <div class="grid gap-0.5 text-[10px] text-center text-[var(--muted-foreground)]" style="${calcTpl}">
+          <div></div>${Array.from({ length: Dshow }, (_, d) => `<div>d${d}</div>`).join('')}
+        </div>
+        <div class="grid gap-0.5 items-center" style="${calcTpl}">
+          <div class="text-[10px] font-bold truncate" style="color:var(--chart-1)">h_last</div>
+          ${hLastRow.slice(0, Dshow).map(v => `<div class="n-cell" style="border-color:var(--chart-1);background:rgba(59,130,246,0.16)">${v.toFixed(2)}</div>`).join('')}
+        </div>
+        <div class="grid gap-0.5 items-center" style="${calcTpl}">
+          <div class="text-[10px] font-bold truncate" style="color:var(--chart-3)">× 词库「${escapeHtml(sel.tok)}」</div>
+          ${sel.vec.map(v => `<div class="n-cell" style="border-color:var(--chart-3);background:rgba(245,158,11,0.16)">${v.toFixed(2)}</div>`).join('')}
+        </div>
+        <div class="grid gap-0.5 items-center" style="${calcTpl}">
+          <div class="text-[10px] font-bold truncate" style="color:var(--success)">= 逐格乘积</div>
+          ${prods.map(p => `<div class="n-cell font-bold" style="background:${p>=0?'rgba(34,197,94,0.2)':'rgba(239,68,68,0.18)'}">${p>=0?'+':''}${p.toFixed(2)}</div>`).join('')}
+        </div>
+        <div class="pt-1 border-t border-[var(--border)] text-[10.5px]">
+          <strong>把上面 ${Dshow} 个乘积全加起来：</strong>
+          ${prods.map(p => (p >= 0 ? '+' : '') + p.toFixed(2)).join(' ')} =
+          <strong style="color:var(--success);font-size:12px;">${sel.score.toFixed(2)}</strong>
+          ${r.is_complete ? `<span class="text-[var(--muted-foreground)]">（完全吻合！点上方其他词库词可切换看）</span>` : `<span class="text-[var(--muted-foreground)]">（前${Dshow}维累加=${sumProd.toFixed(2)}，满${r.d_model}维=${sel.score.toFixed(2)}）</span>`}
+        </div>
+      `;
+      document.getElementById('lmDotProofBox').innerHTML = proofHtml;
+    }
+
+    function syncSamplingControls(src) {
+      const lmT = document.getElementById('lmTempSlider');
+      const genT = document.getElementById('genTemp');
+      const lmK = document.getElementById('lmTopKSlider');
+      const genK = document.getElementById('genTopK');
+      if (src === 'lm') {
+        genT.value = lmT.value;
+        document.getElementById('valTemp').textContent = Number(lmT.value).toFixed(2);
+        document.getElementById('lmTempVal').textContent = Number(lmT.value).toFixed(2);
+        document.getElementById('lmTopKVal').textContent = lmK.value;
+      } else {
+        lmT.value = Math.max(0.1, Number(genT.value));
+        document.getElementById('valTemp').textContent = genT.value;
+        document.getElementById('lmTempVal').textContent = Number(lmT.value).toFixed(2);
+        document.getElementById('valTopK').textContent = genK.value;
+        const clampedK = Math.min(6, Math.max(1, Number(genK.value)));
+        lmK.value = clampedK;
+        document.getElementById('lmTopKVal').textContent = clampedK;
+      }
+      if (lastProbe) renderStep3Sampling(lastProbe);
+    }
+
+    function renderStep3Sampling(r) {
+      const topCols = r.logits_top_cols || [];
+      const lastIdx = r.tokens.length - 1;
+      if (!r.logits_mat || !topCols.length) return;
+      const rawLogits = r.logits_mat[lastIdx];
+      const temp = Math.max(0.05, Number(document.getElementById('lmTempSlider')?.value || 0.4));
+      const topK = Math.max(1, Math.min(topCols.length, Number(document.getElementById('lmTopKSlider')?.value || 3)));
+      document.getElementById('lmTempVal').textContent = temp.toFixed(2);
+      document.getElementById('lmTopKVal').textContent = topK;
+
+      // Apply Temperature scaling + Top-K cutoff + Softmax② right in browser for instant slider feedback!
+      const scaled = rawLogits.map((z, i) => (i < topK ? z / temp : -Infinity));
+      const maxS = Math.max(...scaled.filter(v => Number.isFinite(v)));
+      const exps = scaled.map(v => Number.isFinite(v) ? Math.exp(v - maxS) : 0);
+      const sumE = exps.reduce((a, b) => a + b, 0) || 1;
+      const probs = exps.map(e => e / sumE);
+
+      const gridTpl = `grid-template-columns:66px repeat(${topCols.length}, minmax(44px, 1fr))`;
+      let html = `<div class="grid gap-0.5 text-[10px] font-mono text-center" style="${gridTpl}">
+        <div class="text-[var(--muted-foreground)]">候选词</div>
+        ${topCols.map((c, i) => `<div class="truncate font-bold" style="color:${i < topK ? 'var(--foreground)' : 'var(--muted-foreground)'}">${escapeHtml(c)}</div>`).join('')}
+      </div>`;
+      // Row 1: Raw Logits
+      html += `<div class="grid gap-0.5 items-center" style="${gridTpl}">
+        <div class="text-[10px] font-mono text-[var(--muted-foreground)]">原始分</div>
+        ${rawLogits.map(v => `<div class="n-cell" style="background:${v>=0?'rgba(245,158,11,0.18)':'rgba(239,68,68,0.14)'}">${v.toFixed(2)}</div>`).join('')}
+      </div>`;
+      // Row 2: ÷ Temp + Top-K cutoff
+      html += `<div class="grid gap-0.5 items-center" style="${gridTpl}">
+        <div class="text-[10px] font-mono text-[var(--muted-foreground)]">÷${temp.toFixed(1)}+Top${topK}</div>
+        ${scaled.map(v => Number.isFinite(v)
+          ? `<div class="n-cell" style="background:rgba(59,130,246,0.18)">${v.toFixed(1)}</div>`
+          : `<div class="n-cell" style="background:var(--background);color:var(--error);opacity:0.85" title="排在 Top-${topK} 之外，强制砍成 -∞">-∞砍</div>`
+        ).join('')}
+      </div>`;
+      // Row 3: Softmax② final probability %
+      html += `<div class="grid gap-0.5 items-center" style="${gridTpl}">
+        <div class="text-[10px] font-mono font-bold" style="color:var(--success)">Softmax②</div>
+        ${probs.map((p, i) => i < topK
+          ? `<div class="n-cell" style="background:rgba(34,197,94,${(0.12 + Math.pow(p, 0.55) * 0.78).toFixed(2)});${i===0?'border-color:var(--success);font-weight:700;':''}">${(p * 100).toFixed(1)}%</div>`
+          : `<div class="n-cell" style="background:var(--background);color:var(--muted-foreground);opacity:0.45">0%</div>`
+        ).join('')}
+      </div>`;
+      document.getElementById('step3TableBox').innerHTML = html;
+
+      const ctxStr = r.tokens.join('').replace('<BOS>', '');
+      document.getElementById('lmTitle').innerHTML = `读完「<strong>${escapeHtml(ctxStr || '<BOS>')}</strong>」→ 经 Temp=${temp.toFixed(2)} &amp; Top-${topK} 后抽签概率（总和 100%）：`;
+      document.getElementById('softmax2Trace').innerHTML =
+        `第 1 名「<strong style="color:var(--success)">${escapeHtml(topCols[0])}</strong>」：原始分 ${rawLogits[0].toFixed(2)} ÷ ${temp.toFixed(2)} = ${(rawLogits[0]/temp).toFixed(2)} → 过 Softmax② 占 <strong style="color:var(--success)">${(probs[0]*100).toFixed(1)}%</strong>（其余 Top-${topK} 以外的冷门词全砍成 0%）`;
+
+      const barItems = topCols.slice(0, 5).map((tok, i) => ({
+        token: tok,
+        logit: rawLogits[i],
+        prob: probs[i],
+      }));
+      renderProbBars(barItems, topCols[0]);
+    }
+
+    async function stepAppendOneToken() {
+      if (!lastProbe || !lastProbe.top_next || !lastProbe.top_next[0]) return;
+      const best = lastProbe.top_next[0];
+      if (best.id === lastProbe.eos_id) {
+        showToast('模型已经吐出 <EOS> 结束符啦！');
+        return;
+      }
+      const inp = document.getElementById('probeInput');
+      if (loopBasePrompt === null) loopBasePrompt = inp.value;
+      const addText = best.token.startsWith('0x') ? '' : best.token;
+      if (!addText) {
+        showToast('当前最高分是未训练的随机字节，建议先点顶部「⚡ 训 300 步」再演练接词！', true);
+        return;
+      }
+      loopRound += 1;
+      loopHighlightActive = true;
+      inp.value = inp.value + addText;
+      drawWires();
+      pulse(['node-lmhead', 'node-text', 'node-embed'], 'pulse-fwd', 90);
+      await runProbe(true);
+      showToast(`第 ${loopRound} 轮：已把「${addText}」粘回节点 1 句尾，整张画布重算完成！`);
+    }
+
+    async function resetAppendDemo() {
+      if (loopBasePrompt !== null) {
+        document.getElementById('probeInput').value = loopBasePrompt;
+      }
+      loopBasePrompt = null;
+      loopRound = 1;
+      loopHighlightActive = false;
+      drawWires();
+      await runProbe(true);
+      showToast('已还原到最初的句子！');
+    }
+
+    function renderProbBars(list, pickedTok = null) {
+      document.getElementById('probBars').innerHTML = list.map(item => `
+        <div class="flex items-center gap-2 text-xs font-mono">
+          <span class="w-12 truncate font-bold" style="color:${pickedTok && item.token === pickedTok ? 'var(--success)' : 'var(--foreground)'}">${escapeHtml(item.token === '\n' ? '\\n' : item.token)}</span>
+          ${item.logit !== undefined ? `<span class="w-12 text-right text-[11px] text-[var(--muted-foreground)]" title="Softmax 前的原始 Logit 得分">${item.logit.toFixed(1)}→</span>` : ''}
+          <div class="flex-1 h-4 rounded bg-[var(--content)] border border-[var(--border)] overflow-hidden">
+            <div class="h-full rounded" style="width:${Math.max(2, item.prob * 100)}%;background:${pickedTok && item.token === pickedTok ? 'var(--success)' : 'var(--primary)'}"></div>
+          </div>
+          <span class="w-12 text-right">${(item.prob * 100).toFixed(1)}%</span>
+        </div>
+      `).join('');
+    }
+
+    // =========================================================================
+    // 4. ACTIONS (CORPUS, MODEL, REAL CUDA TRAINING, STREAMING GEN, CKPTS)
+    // =========================================================================
+    async function loadPreset(key) {
+      await api('/api/corpus/clear', { method: 'POST' });
+      await api('/api/corpus/preset', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ key }) });
+      await buildVocabAndInit();
+      let p = '床前明月';
+      if (key === 'qa') p = '问：你是谁？';
+      else if (key === 'stories') p = '森林里住着';
+      setProbeText(p);
+      await runProbe(true);
+      showToast('已切换语料并重新初始化模型！');
+    }
+
+    function setProbeText(txt) {
+      const clean = (txt || '').trim() || '床前明月';
+      document.getElementById('probeInput').value = clean;
+      const ro = document.getElementById('trainSampleReadout');
+      if (ro) ro.textContent = clean;
+    }
+
+    async function pickNextTrainSample() {
+      const lines = (lastStatus && lastStatus.corpus && lastStatus.corpus.sample_lines) || [];
+      if (!lines.length) { showToast('当前语料为空，请先从右侧丢入语料！', true); return; }
+      trainSampleIdx = (trainSampleIdx + 1) % lines.length;
+      setProbeText(lines[trainSampleIdx].slice(0, 8));
+      await runProbe(true);
+    }
+
+    function syncArchControls(src) {
+      const pairs = [
+        ['cfgDModel', 'trDModel'],
+        ['cfgHeads', 'trHeads'],
+        ['cfgLayers', 'trLayers'],
+        ['cfgSeqLen', 'trSeqLen'],
+      ];
+      pairs.forEach(([n2, tr]) => {
+        const fromId = src === 'train' ? tr : n2;
+        const toId = src === 'train' ? n2 : tr;
+        const fEl = document.getElementById(fromId), tEl = document.getElementById(toId);
+        if (fEl && tEl) tEl.value = fEl.value;
+      });
+      const d = Number(document.getElementById('cfgDModel').value);
+      const h = Number(document.getElementById('cfgHeads').value);
+      const l = Number(document.getElementById('cfgLayers').value);
+      const trSum = document.getElementById('trArchSummary');
+      if (trSum) trSum.textContent = `待应用：d=${d} · ${h}头(d_k=${d/h}) · ${l}层`;
+    }
+
+    async function applyModelPreset(kind) {
+      if (kind === 'novel') {
+        document.getElementById('cfgDModel').value = '64';
+        document.getElementById('cfgHeads').value = '4';
+        document.getElementById('cfgLayers').value = '4';
+        document.getElementById('cfgSeqLen').value = '256';
+        document.getElementById('trSteps').value = '1000';
+        document.getElementById('trLr').value = '0.003';
+        syncArchControls('node2');
+        showToast('已切到「小说推荐尺寸」d=64, 4头, 4层, seq=256，正在初始化 GPU 权重...');
+      } else {
+        document.getElementById('cfgDModel').value = '8';
+        document.getElementById('cfgHeads').value = '2';
+        document.getElementById('cfgLayers').value = '2';
+        document.getElementById('cfgSeqLen').value = '128';
+        document.getElementById('trSteps').value = '300';
+        document.getElementById('trLr').value = '0.012';
+        syncArchControls('node2');
+        showToast('已切回「100% 矩阵全显透视尺寸」d=8, 2头, 2层...');
+      }
+      await initModel();
+    }
+
+    async function applyMyTypedCorpus() {
+      const text = document.getElementById('corpusEditor').value;
+      const payload = {
+        text,
+        num_merges: 120,
+        d_model: Number(document.getElementById('cfgDModel').value),
+        n_heads: Number(document.getElementById('cfgHeads').value),
+        n_layers: Number(document.getElementById('cfgLayers').value),
+        max_seq_len: Number(document.getElementById('cfgSeqLen').value),
+      };
+      try {
+        const r = await api('/api/corpus/replace_and_init', {
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
+        });
+        const firstPrompt = r.first_line.slice(0, 6);
+        if (firstPrompt) setProbeText(firstPrompt);
+        showToast(`已用你的小说/语料重建 BPE (V=${r.vocab_size}) 并初始化模型 (${r.num_params.toLocaleString()} 参数)！`);
+        await refreshStatus(true);
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    function setTrainStatusBanner(text, pct = null, tone = 'muted') {
+      const tEl = document.getElementById('trainStatusText');
+      const pEl = document.getElementById('trainPctText');
+      const fEl = document.getElementById('trainProgressFill');
+      const bEl = document.getElementById('trainStatusBox');
+      if (!tEl) return;
+      const colMap = { muted: 'var(--muted-foreground)', active: 'var(--warning)', ok: 'var(--success)', err: 'var(--error)', info: 'var(--primary)' };
+      const col = colMap[tone] || 'var(--primary)';
+      tEl.textContent = text;
+      tEl.style.color = col;
+      if (bEl) bEl.style.borderColor = tone === 'muted' ? 'var(--border)' : col;
+      if (pct !== null && pEl && fEl) {
+        const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+        pEl.textContent = clamped + '%';
+        fEl.style.width = clamped + '%';
+        fEl.style.background = col;
+      }
+    }
+
+    async function uploadFiles(files) {
+      if (!files || !files.length) return;
+      setTrainStatusBanner(`⏳ 正在解析上传的文件（${files[0].name}）...`, 20, 'info');
+      // If only the tiny default 74-char starter poem is loaded, clear it automatically so the user's book isn't polluted!
+      if (lastStatus && lastStatus.corpus && lastStatus.corpus.docs.length === 1 && lastStatus.corpus.docs[0].name.includes('默认精简语料')) {
+        await api('/api/corpus/clear', { method: 'POST' });
+      }
+      for (const f of files) {
+        const fd = new FormData(); fd.append('file', f);
+        try {
+          const res = await api('/api/corpus/upload', { method: 'POST', body: fd });
+          showToast(`已导入：${f.name}（共 ${res.corpus.total_chars.toLocaleString()} 字）`);
+        } catch (e) {
+          setTrainStatusBanner(`❌ 导入失败：${e.message}`, 0, 'err');
+          showToast(e.message, true);
+          return;
+        }
+      }
+      document.getElementById('fileInput').value = '';
+      setTrainStatusBanner('⏳ 正在根据新书重建 BPE 词表并初始化 GPU 权重...', 65, 'info');
+      await buildVocabAndInit();
+      const lines = (lastStatus && lastStatus.corpus && lastStatus.corpus.sample_lines) || [];
+      if (lines.length) { setProbeText(lines[0].slice(0, 6)); await runProbe(true); }
+      const totalC = lastStatus ? lastStatus.corpus.total_chars.toLocaleString() : '';
+      setTrainStatusBanner(`✅ 导入完成（共 ${totalC} 字）！现在点上方「▶ 按上方步数开始训练」即可开训！`, 100, 'ok');
+    }
+
+    async function delDoc(id) { await api(`/api/corpus/${id}`, { method: 'DELETE' }); await refreshStatus(false); }
+    async function clearCorpus() { await api('/api/corpus/clear', { method: 'POST' }); await refreshStatus(false); }
+
+    async function buildVocabAndInit() {
+      try {
+        await api('/api/tokenizer/build', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ num_merges: 180 }) });
+        await initModel();
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    async function initModel() {
+      const d = Number(document.getElementById('cfgDModel').value);
+      const h = Number(document.getElementById('cfgHeads').value);
+      if (d % h !== 0 || (d / h) % 2 !== 0) {
+        showToast(`当前维度 d=${d} 除以 ${h} 头得每头 d_k=${d/h}，RoPE 要求 d_k 为偶数（选 8 头请把维度调到 ≥16）！`, true);
+        return;
+      }
+      const payload = {
+        d_model: d,
+        n_heads: h,
+        n_layers: Number(document.getElementById('cfgLayers').value),
+        max_seq_len: Number(document.getElementById('cfgSeqLen').value),
+      };
+      try {
+        const r = await api('/api/model/init', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+        showToast(`RTX 4060 模型就绪 (${(r.num_params / 1e6).toFixed(2)}M 参数)`);
+        await refreshStatus(true);
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    function updateParamStateBadges() {
+      const D = lastProbe ? lastProbe.d_model : Number(document.getElementById('cfgDModel').value);
+      const S = lastProbe ? lastProbe.tokens.length : 'T';
+      const dff = lastProbe ? lastProbe.d_ff : 'd_ff';
+      const isGen = runMode === 'generate';
+      const topB = document.getElementById('globalParamStateBadge');
+      if (topB) {
+        topB.classList.toggle('frozen', isGen);
+        topB.textContent = isGen
+          ? `🔒 生成模式：W_tok / W_Q / W_K / W_V / W_O / FFN 全部冻结 0 变化 (torch.no_grad)`
+          : (isTraining
+              ? `🔥 正在训练：W_* 形状固定不变，反向传播正实时改写里面每一个小数！`
+              : `🔓 训练模式：W_* 形状永远固定 [${D}×${D}]，只在训练步改写数值`);
+      }
+      document.querySelectorAll('.js-w-badge').forEach(el => {
+        el.classList.toggle('frozen', isGen);
+        el.textContent = isGen ? `🔒 已冻结[${D}×${D}]·生成不变` : (isTraining ? `🔥 更新中[${D}×${D}]` : `🔓 固定[${D}×${D}]·训练改数`);
+      });
+      document.querySelectorAll('.js-ffn-badge').forEach(el => {
+        el.classList.toggle('frozen', isGen);
+        el.textContent = isGen ? `🔒 FFN[${D}↔${dff}]已冻结` : `🔓 FFN[${D}↔${dff}]固定形状`;
+      });
+      document.querySelectorAll('.js-wtok-badge').forEach(el => {
+        const Vsz = lastProbe ? lastProbe.vocab_size : 'V';
+        el.classList.toggle('frozen', isGen);
+        el.textContent = isGen ? `🔒 已冻结[${D}×${Vsz}]·共享词表` : `🔓 共享 W_tokᵀ[${D}×${Vsz}]·训练改数`;
+      });
+      document.querySelectorAll('.js-act-badge').forEach(el => {
+        el.textContent = `⚡ 动态[${S}×${D}]·随字数T变`;
+      });
+    }
+
+    function setGenUI(running) {
+      isGenerating = running;
+      const isGen = runMode === 'generate';
+      document.getElementById('btnGenGo').classList.toggle('hidden', !isGen || running);
+      document.getElementById('btnGenStop').classList.toggle('hidden', !isGen || !running);
+      document.getElementById('btnGenInline').classList.toggle('hidden', running);
+      document.getElementById('btnGenStopInline').classList.toggle('hidden', !running);
+      document.getElementById('btnGenLeftStart').classList.toggle('hidden', running);
+      document.getElementById('btnGenLeftStop').classList.toggle('hidden', !running);
+    }
+
+    function setRunMode(m) {
+      if (m !== 'generate' && isGenerating) stopGeneration();
+      runMode = m;
+      const isGen = m === 'generate';
+      document.getElementById('btnModeTrain').classList.toggle('active', !isGen);
+      document.getElementById('btnModeGen').classList.toggle('active', isGen);
+      document.getElementById('btnStepTrain').classList.toggle('hidden', isGen || isTraining);
+      document.getElementById('btnBatchTrain').classList.toggle('hidden', isGen || isTraining);
+
+      // Leftmost Node 1: Train = NO input box (read-only sample), Generate = SINGLE clean input box!
+      document.getElementById('node1TrainView').classList.toggle('hidden', isGen);
+      document.getElementById('node1GenView').classList.toggle('hidden', !isGen);
+      document.getElementById('bpeMergesWrap').classList.toggle('hidden', isGen);
+      document.getElementById('node1Title').textContent = isGen
+        ? '1. 输入开头（生成唯一入口） → Byte-BPE'
+        : '1. 训练样本透视（只读·无输入框） → Byte-BPE';
+
+      // Rightmost Node 8: Train = Drop Corpus/Novel + Train, Generate = Continuous Output Box!
+      document.getElementById('trainPanel').classList.toggle('hidden', isGen);
+      document.getElementById('genPanel').classList.toggle('hidden', !isGen);
+      document.getElementById('lossHeaderTitle').textContent = isGen
+        ? '8. 实时续写输出框（点击停止才会停）'
+        : '8. 从这里丢小说/语料 → RTX 4060 训练 & 反传';
+
+      setGenUI(isGenerating);
+      updateParamStateBadges();
+      scheduleAutoLayout(true, false);
+    }
+
+    function setTrainUI(running) {
+      isTraining = running;
+      document.getElementById('btnStepTrain').classList.toggle('hidden', runMode !== 'train' || running);
+      document.getElementById('btnBatchTrain').classList.toggle('hidden', runMode !== 'train' || running);
+      document.getElementById('btnStopTrain').classList.toggle('hidden', !running);
+      updateParamStateBadges();
+      drawWires();
+    }
+
+    async function startTraining(stepsOverride = null) {
+      if (runMode !== 'train') setRunMode('train');
+      const steps = stepsOverride || Number(document.getElementById('trSteps').value) || 300;
+      document.getElementById('trSteps').value = steps;
+      const maxSeq = Number(document.getElementById('cfgSeqLen').value) || 128;
+      const payload = {
+        steps,
+        batch_size: Number(document.getElementById('trBatch').value) || 16,
+        seq_len: Math.min(128, maxSeq),
+        lr: Number(document.getElementById('trLr').value) || 0.008,
+        sample_prompt: document.getElementById('probeInput').value.trim().slice(0, 6),
+      };
+      try {
+        setTrainStatusBanner('⏳ 正在启动训练，准备语料编码...', 5, 'active');
+        await api('/api/train/start', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+        setTrainUI(true);
+        pulse(['node-loss', 'node-ffn', 'node-q', 'node-k', 'node-v', 'node-embed'], 'pulse-bwd', 50);
+      } catch (e) {
+        setTrainStatusBanner(`❌ 启动失败：${e.message}`, 0, 'err');
+        showToast(e.message, true);
+      }
+    }
+
+    async function stopTraining() { await api('/api/train/stop', { method: 'POST' }); setTrainUI(false); }
+
+    function connectTrainWS() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      trainWs = new WebSocket(`${proto}//${location.host}/ws/train`);
+      trainWs.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'status') {
+          setTrainStatusBanner(msg.message, msg.phase === 'encoding' ? 10 : 15, 'active');
+        } else if (msg.type === 'step') {
+          lossHistory.push(msg);
+          if (lossHistory.length > 260) lossHistory.shift();
+          const pct = (msg.step / Math.max(1, msg.total_steps)) * 100;
+          setTrainStatusBanner(`🔥 正在训练 Step ${msg.step}/${msg.total_steps} · Loss ${msg.train_loss.toFixed(3)} · ${msg.tok_per_sec.toLocaleString()} tok/s`, pct, 'active');
+          document.getElementById('stepBadge').textContent = `Step ${msg.global_step}`;
+          document.getElementById('kpiLoss').textContent = msg.train_loss.toFixed(3);
+          document.getElementById('kpiVal').textContent = msg.val_loss.toFixed(3);
+          document.getElementById('kpiTps').textContent = msg.tok_per_sec.toLocaleString();
+          document.getElementById('kpiVram').textContent = msg.vram_mb + 'M';
+          drawLossChart();
+          if (msg.sample_text) {
+            const log = document.getElementById('sampleLogBox');
+            const div = document.createElement('div');
+            div.innerHTML = `<span style="color:var(--warning)">[S${msg.global_step}]</span> ${escapeHtml(msg.sample_text)}`;
+            log.prepend(div);
+            runProbe(false);
+          }
+        } else if (msg.type === 'done') {
+          setTrainUI(false);
+          setTrainStatusBanner(msg.stopped ? `⏹ 已手动停止训练（当前总步数 Step ${msg.global_step}）` : `✅ 训练完成！（累计 Step ${msg.global_step}，可切生成模式续写）`, 100, msg.stopped ? 'info' : 'ok');
+          showToast(msg.stopped ? '训练已停止' : `训练完成 (Step ${msg.global_step})！切到「生成模式」试试续写吧`);
+          refreshStatus(true);
+        } else if (msg.type === 'error') {
+          setTrainUI(false);
+          setTrainStatusBanner(`❌ 训练报错：${msg.message}`, 0, 'err');
+          showToast(msg.message, true);
+        }
+      };
+      trainWs.onclose = () => setTimeout(connectTrainWS, 1500);
+    }
+
+    function connectGenWS() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      genWs = new WebSocket(`${proto}//${location.host}/ws/generate`);
+      let pTxt = '', gTxt = '';
+      genWs.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        const box = document.getElementById('genOutText');
+        const cntEl = document.getElementById('genCountBadge');
+        if (msg.type === 'start') {
+          gTxt = '';
+          setGenUI(true);
+          if (cntEl) cntEl.textContent = '🟢 持续生成中 · 0 字';
+          box.innerHTML = `<span class="text-[var(--muted-foreground)]">${escapeHtml(pTxt)}</span><span></span>`;
+          document.getElementById('lmTitle').textContent = '✨ 正在持续逐字吐出（点击停止才会停）：';
+        } else if (msg.type === 'token') {
+          gTxt += msg.token;
+          box.innerHTML = `<span class="text-[var(--muted-foreground)]">${escapeHtml(pTxt)}</span><strong style="color:var(--foreground)">${escapeHtml(gTxt)}</strong>`;
+          box.scrollTop = box.scrollHeight;
+          if (cntEl) cntEl.textContent = `🟢 持续生成中 · 已吐 ${gTxt.length} 字`;
+          renderProbBars(msg.top5, msg.display_tok || msg.token);
+          const chainEl = document.getElementById('appendChainBox');
+          if (chainEl) {
+            const tailPreview = (pTxt + gTxt).slice(-14);
+            chainEl.innerHTML = `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">...${escapeHtml(tailPreview.slice(0, -Math.max(1, msg.token.length)))}</span>` +
+              `<span class="font-bold px-0.5" style="color:var(--success)">+</span>` +
+              `<span class="px-2 py-0.5 rounded font-bold border" style="background:rgba(34,197,94,0.22);border-color:var(--success);color:var(--success)">${escapeHtml(msg.display_tok || msg.token)}</span>` +
+              `<span class="text-[var(--muted-foreground)] ml-1">↻ 粘回循环，点停止才停！</span>`;
+          }
+        } else if (msg.type === 'done') {
+          setGenUI(false);
+          if (cntEl) cntEl.textContent = `⏹ 已停止 · 共吐 ${gTxt.length} 字`;
+        } else if (msg.type === 'error') {
+          setGenUI(false);
+          showToast(msg.message, true);
+        }
+      };
+      genWs.onclose = () => { setGenUI(false); setTimeout(connectGenWS, 1500); };
+      genWs._setPrompt = p => { pTxt = p; };
+    }
+
+    function runGeneration() {
+      if (runMode !== 'generate') setRunMode('generate');
+      if (!genWs || genWs.readyState !== 1) { showToast('WebSocket 重连中...', true); return; }
+      const prompt = document.getElementById('probeInput').value;
+      genWs._setPrompt(prompt);
+      setGenUI(true);
+      pulse(['node-text', 'node-embed', 'node-lmhead', 'node-loss'], 'pulse-fwd', 55);
+      genWs.send(JSON.stringify({
+        type: 'start',
+        prompt,
+        continuous: true,
+        temperature: Number(document.getElementById('genTemp').value),
+        top_k: Number(document.getElementById('genTopK').value),
+      }));
+    }
+
+    function stopGeneration() {
+      if (genWs && genWs.readyState === 1) {
+        genWs.send(JSON.stringify({ type: 'stop' }));
+      }
+      setGenUI(false);
+      showToast('已停止生成！');
+    }
+
+    function clearGenOutput() {
+      document.getElementById('genOutText').textContent = '在最左侧「节点 1」输入开头，点「✨ 开始持续生成」，后续生成的字会显示在这里，点停止才会停！';
+      document.getElementById('genCountBadge').textContent = '待命 · 0 字';
+    }
+
+    async function saveCkpt() {
+      const name = document.getElementById('ckptName').value.trim() || 'my_text_gpt';
+      try {
+        await api('/api/checkpoint/save', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ name }) });
+        showToast(`已保存 checkpoints/${name}.pt`);
+        await refreshStatus(false);
+      } catch (e) { showToast(e.message, true); }
+    }
+    async function loadCkpt(name) {
+      await api('/api/checkpoint/load', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ name }) });
+      showToast(`已加载 ${name}.pt`);
+      await refreshStatus(true);
+    }
+
+    // =========================================================================
+    // 5. SLIDE-OVER MICROSCOPE & REAL PYTORCH CODE DRAWER
+    // =========================================================================
+    async function openCode(mod) {
+      const r = await api(`/api/code/${mod}`);
+      document.getElementById('inspTitle').textContent = `真实后端源码 · ${r.filename}`;
+      document.getElementById('inspSub').textContent = '这就是此刻正在你 RTX 4060 上运行的真实 PyTorch 代码';
+      document.getElementById('inspBody').innerHTML = `<pre class="code-pre">${escapeHtml(r.code)}</pre>`;
+      document.getElementById('inspectorDrawer').classList.add('open');
+    }
+
+    let inspHover = null;
+    let inspCurrentKey = null;
+
+    function onInspCellHover(r, c) {
+      inspHover = { r, c };
+      if (inspCurrentKey) openInspector(inspCurrentKey, true);
+    }
+
+    function buildHoverMulHTML(title, A, B, C, rowLbls) {
+      const renderTbl = (m, role, rL) => {
+        const Col = m[0].length;
+        let h = `<div class="inline-grid gap-1" style="grid-template-columns:${rL ? '44px ' : ''}repeat(${Col}, 46px)">`;
+        for (let r = 0; r < m.length; r++) {
+          if (rL) h += `<div class="text-[11px] font-mono text-[var(--muted-foreground)] flex items-center truncate">${escapeHtml(rL[r] || '')}</div>`;
+          for (let c = 0; c < Col; c++) {
+            let st = '';
+            if (inspHover) {
+              if (role === 'C' && r === inspHover.r && c === inspHover.c) st = 'background:var(--primary);color:var(--primary-foreground);border-color:var(--primary);font-weight:700;';
+              else if (role === 'A' && r === inspHover.r) st = 'background:color-mix(in srgb, var(--chart-2) 28%, var(--content));border-color:var(--chart-2);';
+              else if (role === 'B' && c === inspHover.c) st = 'background:color-mix(in srgb, var(--chart-3) 28%, var(--content));border-color:var(--chart-3);';
+            }
+            const ev = role === 'C' ? `onmouseenter="onInspCellHover(${r},${c})" onclick="onInspCellHover(${r},${c})"` : '';
+            h += `<div class="m-cell" ${ev} style="${st}">${m[r][c].toFixed(2)}</div>`;
+          }
+        }
+        return h + '</div>';
+      };
+      let line = '👆 悬停下方 <strong>输出矩阵 C</strong> 的任意数字，立刻高亮「行 × 列」并展开真实 PyTorch 乘加算式！';
+      if (inspHover && inspHover.r < C.length && inspHover.c < C[0].length) {
+        const { r, c } = inspHover;
+        const terms = A[r].map((av, k) => `(${av.toFixed(2)}×${B[k][c].toFixed(2)})`).join(' + ');
+        const calcSum = A[r].reduce((acc, av, k) => acc + av * B[k][c], 0);
+        line = `<strong>C[${r}, d${c}]</strong> = ${terms} = <strong style="color:var(--primary)">${calcSum.toFixed(3)}</strong> (GPU 实算: ${C[r][c].toFixed(2)})`;
+      }
+      return `<div class="space-y-3">
+        <div class="font-bold text-xs text-[var(--primary)]">${title}</div>
+        <div class="p-2.5 rounded-lg bg-[var(--content)] border border-[var(--primary)] font-mono text-xs break-all">${line}</div>
+        <div class="space-y-2 overflow-x-auto">
+          <div><div class="text-xs font-mono text-[var(--muted-foreground)] mb-1">GPU 输出 C [${C.length}×${C[0].length}]（悬停查算式）</div>${renderTbl(C, 'C', rowLbls)}</div>
+          <div><div class="text-xs font-mono mb-1" style="color:var(--chart-2)">左矩阵 X_norm [${A.length}×${A[0].length}]（行高亮）</div>${renderTbl(A, 'A', rowLbls)}</div>
+          <div><div class="text-xs font-mono mb-1" style="color:var(--chart-3)">右权重 W [${B.length}×${B[0].length}]（列高亮）</div>${renderTbl(B, 'B', null)}</div>
+        </div>
+      </div>`;
+    }
+
+    function openInspector(key, keepHover = false) {
+      const r = lastProbe, st = lastStatus;
+      if (!r || !st) return;
+      inspCurrentKey = key;
+      if (!keepHover) inspHover = null;
+      const tEl = document.getElementById('inspTitle'), sEl = document.getElementById('inspSub'), bEl = document.getElementById('inspBody');
+      if (key === 'embed') {
+        tEl.textContent = '完整逐层矩阵宽高 & 参数量清单';
+        sEl.textContent = `总参数 ${st.model.num_params.toLocaleString()} · 运行设备 ${st.hardware.gpu_name}`;
+        bEl.innerHTML = `<div class="space-y-2">${st.model.layers_summary.map(row => `
+          <div class="p-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs">
+            <div class="flex justify-between font-bold"><span>${escapeHtml(row.module)}</span><span class="font-mono text-[var(--primary)]">${row.params.toLocaleString()} params</span></div>
+            <div class="font-mono text-[var(--muted-foreground)] mt-0.5">${escapeHtml(row.shape)} · ${escapeHtml(row.formula)}</div>
+          </div>`).join('')}</div>`;
+      } else if (key === 'q' || key === 'k' || key === 'v') {
+        const U = key.toUpperCase();
+        const W = key === 'q' ? r.wq_slice : key === 'k' ? r.wk_slice : r.wv_slice;
+        const O = key === 'q' ? r.q_slice : key === 'k' ? r.k_slice : r.v_slice;
+        tEl.textContent = `RTX 4060 完整 ${U} 投影逐格验算：X_norm @ W_${U}`;
+        sEl.textContent = `完整尺寸 [${r.tokens.length}×${r.d_model}] @ [${r.d_model}×${r.d_model}] → [${r.tokens.length}×${r.d_model}]`;
+        bEl.innerHTML = buildHoverMulHTML(`真实 GPU 乘法：${U} = RMSNorm(X) @ W_${U}`, r.x_n1_slice, W, O, r.tokens.map(t => t.replace('<BOS>', 'BOS')));
+      } else {
+        tEl.textContent = '三大核心公式：RMSNorm 归一化 + 多头拆合 + SwiGLU FFN';
+        sEl.textContent = `当前模型：d_model=${r.d_model}, n_heads=${r.n_heads} (每头 d_k=${r.d_head}), d_ff=${r.d_ff}, n_layers=${r.n_layers}`;
+        bEl.innerHTML = `
+          <div class="math-card space-y-2">
+            <div><strong>1. RMSNorm 归一化（稳压器，形状不变 [${r.tokens.length}×${r.d_model}]）：</strong><br/>
+              <code>RMS(x) = √( (1/${r.d_model}) ∑ x<sub>i</sub>² + 10⁻⁶ )</code><br/>
+              <code>RMSNorm(x)<sub>i</sub> = (x<sub>i</sub> / RMS(x)) · γ<sub>i</sub></code>
+            </div>
+            <div><strong>2. 多头拆开 &amp; 合并（Multi-Head Split &amp; Concat）：</strong><br/>
+              • <strong>拆开</strong>：把 Q, K, V [${r.tokens.length}×${r.d_model}] 按列切成 ${r.n_heads} 份，每头 [${r.tokens.length}×${r.d_head}]<br/>
+              • <strong>各自计算</strong>：<code>Y<sub>h</sub> = Softmax(Q<sub>h</sub>·K<sub>h</sub><sup>⊤</sup> / √${r.d_head} + Mask) · V<sub>h</sub></code><br/>
+              • <strong>合并</strong>：横着拼回 [${r.tokens.length}×${r.d_model}] 再乘混合矩阵 W<sub>O</sub>：<code>X<sub>mid</sub> = X + Concat(Y<sub>0</sub>..Y<sub>${r.n_heads-1}</sub>) · W<sub>O</sub></code>
+            </div>
+            <div><strong>3. SwiGLU FFN（知识检索层，${r.d_model} → ${r.d_ff} → ${r.d_model}）：</strong><br/>
+              <code>SiLU(z) = z / (1 + e<sup>-z</sup>)</code><br/>
+              <code>FFN(x) = ( SiLU(x·W<sub>gate</sub>) ⊙ (x·W<sub>up</sub>) ) · W<sub>down</sub></code><br/>
+              <code>X<sub>next</sub> = X<sub>mid</sub> + FFN(RMSNorm(X<sub>mid</sub>))</code>（<code>⊙</code> 表示同位置格子直接相乘）
+            </div>
+          </div>
+          <pre class="code-pre"># 1. RMSNorm (backend/model.py)
+rms = torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + 1e-6)
+x_norm = x * rms * self.weight
+
+# 2. 多头拆开 -> 各自算注意力 -> 横着拼回 -> 乘 W_O
+q = self.w_q(x_norm).view(B, T, ${r.n_heads}, ${r.d_head}).transpose(1, 2)
+k = self.w_k(x_norm).view(B, T, ${r.n_heads}, ${r.d_head}).transpose(1, 2)
+v = self.w_v(x_norm).view(B, T, ${r.n_heads}, ${r.d_head}).transpose(1, 2)
+out = (attn @ v).transpose(1, 2).contiguous().view(B, T, ${r.d_model})
+x_mid = x + self.w_o(out)
+
+# 3. SwiGLU FFN + 残差
+h = x_mid + self.w_down(F.silu(self.w_gate(x_n2)) * self.w_up(x_n2))</pre>`;
+      }
+      document.getElementById('inspectorDrawer').classList.add('open');
+    }
+
+    function closeInspector() { document.getElementById('inspectorDrawer').classList.remove('open'); }
+
+    // Boot
+    connectTrainWS();
+    connectGenWS();
+    refreshStatus(true).then(() => {
+      requestAnimationFrame(() => requestAnimationFrame(() => focusZone('embed')));
+    });
+    window.addEventListener('resize', () => drawWires());
+  </script>
+</body>
+</html>
