@@ -482,7 +482,11 @@ def save_ckpt(path: Path, model: FastMiniGPT, optimizer, step: int, stage: str):
 
 
 def sample_preview(model: FastMiniGPT, tokenizer, stage: str):
-    if stage == "sft":
+    if stage == "sft_3d":
+        prompt_text = "生成一个蓝色火箭"
+        nl = tokenizer.encode("\n").ids
+        p_ids = [BOS_ID, USER_ID] + nl + tokenizer.encode(prompt_text).ids + nl + [ASST_ID] + nl
+    elif stage == "sft":
         prompt_text = "你好，请介绍一下你自己。"
         nl = tokenizer.encode("\n").ids
         p_ids = [BOS_ID, USER_ID] + nl + tokenizer.encode(prompt_text).ids + nl + [ASST_ID] + nl
@@ -490,8 +494,8 @@ def sample_preview(model: FastMiniGPT, tokenizer, stage: str):
         prompt_text = "人工智能的发展"
         p_ids = [BOS_ID] + tokenizer.encode(prompt_text).ids
 
-    out_ids = list(model.generate_stream(p_ids, max_new_tokens=64, temperature=0.7, top_k=30))
-    ans = tokenizer.decode(out_ids, skip_special_tokens=True).replace("\n", " ")
+    out_ids = list(model.generate_stream(p_ids, max_new_tokens=160 if stage == "sft_3d" else 64, temperature=0.4 if stage == "sft_3d" else 0.7, top_k=30))
+    ans = tokenizer.decode(out_ids, skip_special_tokens=True).replace("\n", " | ")
     print(f"   🗣️ 试写 [{prompt_text}] -> {ans}")
 
 
@@ -675,7 +679,7 @@ def run_chat(model: FastMiniGPT, tokenizer, ckpt_path: Path, temperature: float,
 def main():
     p = argparse.ArgumentParser(description="A6000 / Colab From-Scratch Chinese LLM Trainer")
     p.add_argument("--preset", choices=list(PRESETS.keys()), default="mid_110m")
-    p.add_argument("--stage", choices=["pretrain", "sft", "chat"], default="pretrain")
+    p.add_argument("--stage", choices=["pretrain", "sft", "sft_3d", "chat"], default="pretrain")
     p.add_argument("--repo_id", default="jingyaogong/minimind_dataset")
     p.add_argument("--pretrain_file", default="pretrain_t2t_mini.jsonl")
     p.add_argument("--sft_file", default="sft_t2t_mini.jsonl")
@@ -746,6 +750,30 @@ def main():
         run_train_stage(
             "sft", model, tok, sft_path, save_dir,
             batch_size=bs, grad_accum=ga, lr=args.lr or spec["sft_lr"],
+            max_steps=args.max_steps, epochs=args.epochs,
+            save_every=args.save_every, log_every=args.log_every,
+            resume_from=resume_p if resume_p.exists() else None,
+            use_compile=args.compile, num_workers=args.num_workers,
+        )
+    elif args.stage == "sft_3d":
+        from text3d_utils import build_mixed_3d_sft_jsonl
+        sft_chat_path = data_dir / args.sft_file
+        if not sft_chat_path.exists():
+            try:
+                sft_chat_path = ensure_dataset_file(args.repo_id, args.sft_file, data_dir)
+            except Exception:
+                sft_chat_path = None
+        mix_path = data_dir / "sft_3d_mix.jsonl"
+        build_mixed_3d_sft_jsonl(mix_path, num_3d_samples=45000, chat_sft_path=sft_chat_path, num_chat_samples=25000)
+        default_init = save_dir / "sft_3d_latest.pt"
+        if not default_init.exists():
+            default_init = save_dir / "sft_final.pt"
+        if not default_init.exists():
+            default_init = save_dir / "pretrain_final.pt"
+        resume_p = Path(args.resume) if args.resume else default_init
+        run_train_stage(
+            "sft_3d", model, tok, mix_path, save_dir,
+            batch_size=bs, grad_accum=ga, lr=args.lr or 1.2e-4,
             max_steps=args.max_steps, epochs=args.epochs,
             save_every=args.save_every, log_every=args.log_every,
             resume_from=resume_p if resume_p.exists() else None,
