@@ -10,9 +10,21 @@
   - **训练模式**：最右侧丢语料/小说（`.txt/.md/.pdf/.docx`）并配置维度/头数/层数/步数，最左侧只读展示语料切片，中间完整透视每个矩阵数值与公式。
   - **生成模式**：最左侧唯一输入框 → 最右侧实时输出框持续续写（点击停止才停）。
 
-## 快速启动
+## 快速启动（本地画布工作室）
 ```bash
 pip install -r requirements.txt
 python run.py
 ```
 启动后浏览器打开 `http://127.0.0.1:8000` 即可使用。
+
+## 🚀 A6000 / Google Colab 从零训练 0.11B ~ 0.15B 中文模型
+直接在 Google Colab 打开训练笔记本：
+- [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Sunhaiy/mini-text-llm-studio/blob/main/colab_train_a6000.ipynb)
+
+或在 A6000 服务器上直接运行命令行：
+```bash
+pip install torch tokenizers huggingface_hub
+python train_a6000.py --preset mid_110m --stage pretrain --save_dir ./runs/minimind_110m --max_steps 8000
+python train_a6000.py --preset mid_110m --stage sft      --save_dir ./runs/minimind_110m --max_steps 3000
+python train_a6000.py --preset mid_110m --stage chat     --save_dir ./runs/minimind_110m
+```

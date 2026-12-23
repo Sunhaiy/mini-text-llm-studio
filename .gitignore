@@ -5,6 +5,8 @@ __pycache__/
 venv/
 checkpoints/*.pt
 checkpoints/*.pth
+runs/
+dataset/
 *.log
 .DS_Store
 Thumbs.db
