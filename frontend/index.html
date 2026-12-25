@@ -337,12 +337,17 @@
   <!-- ==================== TOP TOOLBAR (EXACT CLEAN STYLE) ==================== -->
   <header class="h-[54px] px-3 bg-[var(--card)] border-b border-[var(--border)] flex items-center justify-between gap-2 overflow-x-auto whitespace-nowrap">
     <div class="flex items-center gap-2 shrink-0">
-      <span class="px-2 py-0.5 rounded-md text-xs font-bold bg-[var(--primary)] text-[var(--primary-foreground)]">TEXT MINI-GPT</span>
+      <span class="px-2 py-0.5 rounded-md text-xs font-bold bg-[var(--primary)] text-[var(--primary-foreground)]">3D + TEXT GPT</span>
       <span class="px-2 py-0.5 rounded-full text-xs font-mono border border-[var(--border)] bg-[var(--content)] flex items-center gap-1.5">
         <span id="gpuDot" class="w-2 h-2 rounded-full inline-block" style="background:var(--success)"></span>
         <span id="gpuName">RTX 4060</span>
       </span>
-      <span class="text-xs font-mono text-[var(--muted-foreground)] hidden lg:inline">语料 <strong id="topChars" class="text-[var(--foreground)]">0</strong>字 · 词表 <strong id="topVocab" class="text-[var(--foreground)]">0</strong> · 参数 <strong id="topParams" class="text-[var(--foreground)]">0</strong></span>
+      <div class="flex items-center gap-1 ml-1 pl-2 border-l border-[var(--border)]">
+        <button id="btn3dInOut" onclick="setMode3D('3d_in_out')" class="mini-btn active" style="border-color:#06b6d4">🧊 3D输入+输出</button>
+        <button id="btnTextTo3d" onclick="setMode3D('text_to_3d')" class="mini-btn" style="border-color:#a855f7">✨ 文字→3D输出</button>
+        <button id="btnTextOnly" onclick="setMode3D('text_only')" class="mini-btn">📝 纯文字</button>
+      </div>
+      <span class="text-xs font-mono text-[var(--muted-foreground)] hidden xl:inline">词表 <strong id="topVocab" class="text-[var(--foreground)]">0</strong> · 参数 <strong id="topParams" class="text-[var(--foreground)]">0</strong><span id="topChars" class="hidden">0</span></span>
     </div>
 
     <!-- Zone Camera Jumps -->
@@ -397,6 +402,36 @@
           <span id="tagOneHot" class="shape-tag">BPE V=0</span>
         </div>
         <div class="node-body">
+          <!-- NATIVE 3D MODEL INPUT BOX (Shown in 3d_in_out & text_to_3d modes!) -->
+          <div id="native3dInputBox" class="p-2 rounded-lg bg-[var(--content)] border border-cyan-500/80 space-y-1.5">
+            <div class="flex items-center justify-between gap-1">
+              <span id="n3dInTitle" class="font-bold text-[11px] font-mono" style="color:#22d3ee">🧊 原生 3D 模型输入（可拖动 360° 旋转）</span>
+              <label class="mini-btn cursor-pointer" style="border-color:#22d3ee;color:#22d3ee">
+                📁 传3D(.glb/.obj/.stl)
+                <input id="meshFileInput" type="file" accept=".glb,.gltf,.obj,.stl,.ply" class="hidden" onchange="upload3DFile(this.files)" />
+              </label>
+            </div>
+            <div id="preset3dBtns" class="flex flex-wrap gap-1"></div>
+            <div id="canvas3dInWrap" class="relative rounded-lg overflow-hidden border border-[var(--border)] bg-[#0b1120]">
+              <canvas id="canvas3dIn" width="320" height="170" class="w-full block cursor-grab" onpointerdown="event.stopPropagation()"></canvas>
+              <div id="mesh3dMetaTag" class="absolute bottom-1 left-1.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/65 text-cyan-300">椅子 · 6个3D块</div>
+            </div>
+            <div id="patch3dWrap" class="space-y-0.5 overflow-x-auto">
+              <div class="text-[10.5px] font-mono text-cyan-300">采点→FPS 切 6 个局部 3D 块 PatchFeat [6×6] (cx,cy,cz,sx,sy,sz)：</div>
+              <div id="matPatch3dBox" class="space-y-0.5"></div>
+            </div>
+            <div id="textTo3dQuickWrap" class="hidden space-y-1">
+              <div class="text-[10.5px] text-purple-300 font-mono">✨ 文字→3D 模式：不用传 3D，输入或点下面物体名直接吐 3D：</div>
+              <div class="flex flex-wrap gap-1">
+                <button onclick="pickTextTo3DWord('椅子')" class="mini-btn" style="border-color:#a855f7">🪑 椅子</button>
+                <button onclick="pickTextTo3DWord('火箭')" class="mini-btn" style="border-color:#a855f7">🚀 火箭</button>
+                <button onclick="pickTextTo3DWord('房子')" class="mini-btn" style="border-color:#a855f7">🏠 房子</button>
+                <button onclick="pickTextTo3DWord('汽车')" class="mini-btn" style="border-color:#a855f7">🚗 汽车</button>
+                <button onclick="pickTextTo3DWord('桌子')" class="mini-btn" style="border-color:#a855f7">🪵 桌子</button>
+              </div>
+            </div>
+          </div>
+
           <!-- TRAIN MODE VIEW: NO INPUT BOX! Read-only excerpt auto-fed from Right-side Corpus (Node 8) -->
           <div id="node1TrainView" class="space-y-2">
             <div class="p-2 rounded-lg bg-[var(--content)] border border-[var(--warning)]/60 text-[11px] text-[var(--muted-foreground)] leading-relaxed">
@@ -505,8 +540,19 @@
 
           <div class="space-y-1 pt-1 border-t border-[var(--border)]">
             <div id="embedRuleBox" class="matmul-pill"></div>
+
+            <!-- NATIVE 3D ENCODER MATRIX W_3d_in [6 x D] / 3D Output Slots [6 x D] -->
+            <div id="native3dEmbedBox" class="p-2 rounded-lg bg-[var(--content)] border border-cyan-500/75 space-y-1 overflow-x-auto">
+              <div class="flex flex-wrap items-center justify-between gap-1">
+                <span id="n3dEmbTitle" class="text-[11px] font-mono font-bold" style="color:#22d3ee">🧊 3D 编码矩阵 W_3d_in [6×D]（把 6维几何 → D维向量！）</span>
+                <span class="badge-param js-w-badge">🔓 可训练参数</span>
+              </div>
+              <div id="n3dEmbFormula" class="text-[10.5px] font-mono text-[var(--muted-foreground)]">PatchFeat[6×6] @ W_3d_in[6×D] = X_3d[6×D]，再和文字 X_text 竖着拼一起进同一个 Transformer！</div>
+              <div id="matW3dInBox" class="space-y-0.5"></div>
+            </div>
+
             <div class="flex items-center justify-between pt-1">
-              <span id="xFullLabel" class="text-[11px] font-mono font-bold text-[var(--primary)]">完整矩阵 X = W_tok[ids]：</span>
+              <span id="xFullLabel" class="text-[11px] font-mono font-bold text-[var(--primary)]">完整矩阵 X = Concat(X_3d, X_text)：</span>
               <button onclick="openInspector('embed')" class="mini-btn">🔍 架构账本</button>
             </div>
             <div id="matXBox" class="space-y-0.5 overflow-x-auto pb-1"></div>
@@ -700,6 +746,26 @@
           <span id="tagLm" class="shape-tag">[1×D]@[D×V]</span>
         </div>
         <div class="node-body">
+          <!-- NATIVE 3D OUTPUT HEAD: H_3d [6 x D] @ W_3d_out [D x 6] -> Pred3D [6 x 6] -> .OBJ / .GLB! -->
+          <div id="native3dHeadBox" class="p-2.5 rounded-lg bg-[var(--content)] border-2 border-cyan-500/80 space-y-1.5 overflow-x-auto">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-[11.5px] font-mono font-bold" style="color:#22d3ee">🧊 原生 3D 输出头：H_3d [6×D] @ W_3d_out [D×6] → 3D 网格！</span>
+              <span id="n3dMseBadge" class="shape-tag" style="border-color:#22d3ee;color:#22d3ee">3D误差 MSE=-</span>
+            </div>
+            <div class="text-[10.5px] text-[var(--muted-foreground)] leading-snug">
+              文字走下方 <code>W_tokᵀ</code> 猜字；<strong>原生 3D 输出</strong>走这张 <code>W_3d_out [D×6]</code>，直接把 6 个 3D 槽位向量解码成 6 个立体部件的 <code>(cx,cy,cz,sx,sy,sz)</code> 坐标！
+            </div>
+            <div class="text-[10.5px] font-mono font-bold" style="color:#22d3ee">① 3D 解码权重矩阵 W_3d_out [D×6]（可训练参数）：</div>
+            <div id="matW3dOutBox" class="space-y-0.5"></div>
+            <div class="text-center font-mono text-[10.5px] font-bold" style="color:#22d3ee">⬇ H_3d [6×D] @ W_3d_out [D×6] = 神经网络预测的 3D 几何矩阵</div>
+            <div class="text-[10.5px] font-mono font-bold" style="color:var(--success)">② 预测 3D 几何 Pred3D [6×6] (cx, cy, cz, sx, sy, sz)：</div>
+            <div id="matPred3dBox" class="space-y-0.5"></div>
+            <details class="p-1.5 rounded bg-[var(--card)] border border-[var(--border)] text-[10.5px]">
+              <summary class="cursor-pointer font-mono font-bold text-cyan-300">📄 展开实时导出的真实 .obj 3D 顶点/面源码</summary>
+              <pre id="objPreviewPre" class="mt-1 font-mono text-[10px] text-[var(--muted-foreground)] overflow-x-auto max-h-[110px]"></pre>
+            </details>
+          </div>
+
           <div id="ruleLm" class="matmul-pill"></div>
 
           <!-- STEP 1: Pluck ONLY the LAST row h_last [1 x D] -->
@@ -797,6 +863,26 @@
           <span id="stepBadge" class="shape-tag">Step 0</span>
         </div>
         <div class="node-body">
+          <!-- NATIVE 3D OUTPUT VIEWPORT + 1-CLICK RTX 4060 3D TRAINING + .OBJ/.GLB EXPORT! -->
+          <div id="native3dOutBox" class="p-2.5 rounded-lg bg-[var(--content)] border-2 border-cyan-500/80 space-y-2 mb-2">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="font-bold text-xs font-mono" style="color:#22d3ee">🧊 原生 3D 模型输出预览（RTX 4060 实时预测！）</span>
+              <span id="out3dStepBadge" class="shape-tag" style="border-color:#22d3ee;color:#22d3ee">3D训练 0 步</span>
+            </div>
+            <div class="relative rounded-lg overflow-hidden border border-[var(--border)] bg-[#0b1120]">
+              <canvas id="canvas3dOut" width="420" height="205" class="w-full block cursor-grab" onpointerdown="event.stopPropagation()"></canvas>
+              <div id="out3dOverlay" class="absolute bottom-1.5 left-2 text-[10.5px] font-mono px-2 py-0.5 rounded bg-black/70 text-cyan-300">未训练时为随机乱块，点下方训 200 步立刻成型！</div>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button id="btnTrain3D" onclick="runTrain3D(200)" class="flex-1 py-1.5 px-2.5 rounded-md text-xs font-bold cursor-pointer text-slate-950" style="background:#22d3ee">🧊 RTX 4060 训原生 3D (200步 · ~1秒)</button>
+              <a href="/api/3d/export/obj" target="_blank" class="mini-btn py-1.5" style="border-color:#22d3ee;color:#22d3ee">💾 导出 .obj</a>
+              <a href="/api/3d/export/glb" target="_blank" class="mini-btn py-1.5" style="border-color:var(--success);color:var(--success)">💾 导出 .glb</a>
+            </div>
+            <div id="train3dLogLine" class="text-[10.5px] font-mono text-[var(--muted-foreground)]">
+              💡 同时训练「3D输入→3D重建」与「文字(椅子/火箭/房子/汽车/桌子)→直接输出3D」，鼠标可在上面拖动 360° 旋转！
+            </div>
+          </div>
+
           <!-- TRAIN PANEL: DROP CORPUS / NOVELS FROM THE RIGHT + TRAIN! -->
           <div id="trainPanel" class="space-y-2.5 text-xs">
             <!-- Right-side Corpus & Novel Drop Zone -->
@@ -985,6 +1071,7 @@
     let isTraining = false;
     let isGenerating = false;
     let trainSampleIdx = 0;
+    let mode3d = '3d_in_out'; // '3d_in_out' | 'text_to_3d' | 'text_only'
     let lossHistory = [];
     let lastProbe = null;
     let lastStatus = null;
@@ -1356,25 +1443,163 @@
       }, i * dt));
     }
 
-    function renderCompactMat(mat, rowLabels = null, hlRow = -1, colOffset = 0, compact = false) {
+    function renderCompactMat(mat, rowLabels = null, hlRow = -1, colOffset = 0, compact = false, customColHeaders = null) {
       if (!mat || !mat.length) return `<div class="text-xs text-[var(--muted-foreground)]">等待模型初始化...</div>`;
       const C = mat[0].length;
       const lblW = compact ? '38px' : '42px';
       const minCellW = compact ? '38px' : '40px';
       let header = `<div class="grid gap-0.5 text-[10px] font-mono text-[var(--muted-foreground)] text-center" style="grid-template-columns:${rowLabels ? lblW + ' ' : ''}repeat(${C}, minmax(${minCellW}, 1fr))">
-        ${rowLabels ? '<div></div>' : ''}${Array.from({ length: C }, (_, c) => `<div>d${colOffset + c}</div>`).join('')}
+        ${rowLabels ? '<div></div>' : ''}${Array.from({ length: C }, (_, c) => `<div>${customColHeaders ? customColHeaders[c] : ('d' + (colOffset + c))}</div>`).join('')}
       </div>`;
       return header + mat.map((row, r) => {
         const isHl = r === hlRow;
+        const lbl = rowLabels ? (rowLabels[r] || '') : '';
+        const is3dRow = lbl.startsWith('🧊');
         return `<div class="grid gap-0.5 items-center" style="grid-template-columns:${rowLabels ? lblW + ' ' : ''}repeat(${C}, minmax(${minCellW}, 1fr))">
-          ${rowLabels ? `<div class="text-[10.5px] font-mono truncate ${isHl ? 'font-bold text-[var(--primary)]' : 'text-[var(--muted-foreground)]'}">${escapeHtml(rowLabels[r] || '')}</div>` : ''}
+          ${rowLabels ? `<div class="text-[10.5px] font-mono truncate ${isHl ? 'font-bold text-[var(--primary)]' : (is3dRow ? 'font-bold text-cyan-300' : 'text-[var(--muted-foreground)]')}">${escapeHtml(lbl)}</div>` : ''}
           ${row.map(v => {
-            const bg = v >= 0 ? 'rgba(59,130,246,0.18)' : 'rgba(239,68,68,0.16)';
-            return `<div class="n-cell" style="background:${bg};${isHl ? 'border-color:var(--primary);font-weight:700;' : ''}">${v.toFixed(2)}</div>`;
+            const bg = is3dRow
+              ? (v >= 0 ? 'rgba(6,182,212,0.22)' : 'rgba(168,85,247,0.18)')
+              : (v >= 0 ? 'rgba(59,130,246,0.18)' : 'rgba(239,68,68,0.16)');
+            return `<div class="n-cell" style="background:${bg};${isHl ? 'border-color:var(--primary);font-weight:700;' : (is3dRow ? 'border-color:rgba(34,211,238,0.55);' : '')}">${v.toFixed(2)}</div>`;
           }).join('')}
         </div>`;
       }).join('');
     }
+
+    // =========================================================================
+    // 2B. ZERO-DEPENDENCY 360° INTERACTIVE 3D WIREFRAME & SHADED BOX RENDERER
+    // =========================================================================
+    class Mini3DViewport {
+      constructor(canvasId) {
+        this.cv = document.getElementById(canvasId);
+        this.yaw = 0.62;
+        this.pitch = 0.36;
+        this.parts = [];
+        this.colors = [];
+        this.points = [];
+        this.dragging = false;
+        this._bindDrag();
+      }
+      _bindDrag() {
+        if (!this.cv) return;
+        let lx = 0, ly = 0;
+        this.cv.addEventListener('pointerdown', e => {
+          e.stopPropagation();
+          this.dragging = true;
+          lx = e.clientX; ly = e.clientY;
+          this.cv.style.cursor = 'grabbing';
+          this.cv.setPointerCapture(e.pointerId);
+        });
+        this.cv.addEventListener('pointermove', e => {
+          if (!this.dragging) return;
+          this.yaw += (e.clientX - lx) * 0.014;
+          this.pitch = Math.max(-1.25, Math.min(1.25, this.pitch + (e.clientY - ly) * 0.012));
+          lx = e.clientX; ly = e.clientY;
+          this.draw();
+        });
+        this.cv.addEventListener('pointerup', () => {
+          this.dragging = false;
+          this.cv.style.cursor = 'grab';
+        });
+      }
+      setData(parts, colors, points = []) {
+        this.parts = parts || [];
+        this.colors = colors || [];
+        this.points = points || [];
+        this.draw();
+      }
+      _project(x, y, z, W, H, scale) {
+        const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+        const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+        const x1 = x * cy - z * sy;
+        const z1 = x * sy + z * cy;
+        const y2 = y * cp - z1 * sp;
+        const z2 = y * sp + z1 * cp;
+        const persp = 3.2 / (3.4 - z2);
+        return { sx: W / 2 + x1 * scale * persp, sy: H / 2 - y2 * scale * persp, depth: z2 };
+      }
+      draw() {
+        if (!this.cv) return;
+        const ctx = this.cv.getContext('2d');
+        const W = this.cv.width, H = this.cv.height;
+        const scale = Math.min(W, H) * 0.42;
+        ctx.fillStyle = '#0b1120';
+        ctx.fillRect(0, 0, W, H);
+
+        // Floor reference grid at y = -0.88
+        ctx.strokeStyle = 'rgba(56,189,248,0.16)';
+        ctx.lineWidth = 1;
+        for (let g = -1; g <= 1; g += 0.5) {
+          const a = this._project(g, -0.88, -1, W, H, scale);
+          const b = this._project(g, -0.88,  1, W, H, scale);
+          ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+          const c = this._project(-1, -0.88, g, W, H, scale);
+          const d = this._project( 1, -0.88, g, W, H, scale);
+          ctx.beginPath(); ctx.moveTo(c.sx, c.sy); ctx.lineTo(d.sx, d.sy); ctx.stroke();
+        }
+
+        // Build all 6-face shaded quads for painter's-algorithm depth sorting
+        const faceDefs = [
+          { idx: [0,1,2,3], shade: 0.72 }, // back
+          { idx: [4,5,6,7], shade: 1.00 }, // front
+          { idx: [0,1,5,4], shade: 0.55 }, // bottom
+          { idx: [2,3,7,6], shade: 1.12 }, // top
+          { idx: [0,3,7,4], shade: 0.82 }, // left
+          { idx: [1,2,6,5], shade: 0.90 }, // right
+        ];
+        const quads = [];
+        const fallbackCols = ['#38BDF8', '#60A5FA', '#34D399', '#FBBF24', '#A78BFA', '#F472B6'];
+
+        this.parts.forEach((p, pi) => {
+          const cx = p[0] || 0, cy = p[1] || 0, cz = p[2] || 0;
+          const hx = Math.max(0.03, Math.min(1.5, Math.abs(p[3] || 0.2))) / 2;
+          const hy = Math.max(0.03, Math.min(1.5, Math.abs(p[4] || 0.2))) / 2;
+          const hz = Math.max(0.03, Math.min(1.5, Math.abs(p[5] || 0.2))) / 2;
+          const corners = [
+            [cx-hx, cy-hy, cz-hz], [cx+hx, cy-hy, cz-hz], [cx+hx, cy+hy, cz-hz], [cx-hx, cy+hy, cz-hz],
+            [cx-hx, cy-hy, cz+hz], [cx+hx, cy-hy, cz+hz], [cx+hx, cy+hy, cz+hz], [cx-hx, cy+hy, cz+hz],
+          ].map(([vx, vy, vz]) => this._project(vx, vy, vz, W, H, scale));
+          const hex = (this.colors[pi] || fallbackCols[pi % fallbackCols.length]).replace('#', '');
+          const r0 = parseInt(hex.slice(0, 2), 16) || 96;
+          const g0 = parseInt(hex.slice(2, 4), 16) || 180;
+          const b0 = parseInt(hex.slice(4, 6), 16) || 240;
+
+          faceDefs.forEach(fd => {
+            const pts = fd.idx.map(k => corners[k]);
+            const avgDepth = pts.reduce((a, q) => a + q.depth, 0) / 4;
+            const rr = Math.min(255, Math.round(r0 * fd.shade));
+            const gg = Math.min(255, Math.round(g0 * fd.shade));
+            const bb = Math.min(255, Math.round(b0 * fd.shade));
+            quads.push({ pts, depth: avgDepth, fill: `rgba(${rr},${gg},${bb},0.88)` });
+          });
+        });
+
+        quads.sort((a, b) => a.depth - b.depth);
+        quads.forEach(q => {
+          ctx.beginPath();
+          ctx.moveTo(q.pts[0].sx, q.pts[0].sy);
+          for (let i = 1; i < 4; i++) ctx.lineTo(q.pts[i].sx, q.pts[i].sy);
+          ctx.closePath();
+          ctx.fillStyle = q.fill;
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(15,23,42,0.55)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        });
+
+        // Overlay sampled 3D surface points (point cloud dots)
+        if (this.points && this.points.length) {
+          ctx.fillStyle = 'rgba(34,211,238,0.82)';
+          this.points.forEach(([px, py, pz]) => {
+            const pt = this._project(px, py, pz, W, H, scale);
+            ctx.fillRect(pt.sx - 1.2, pt.sy - 1.2, 2.4, 2.4);
+          });
+        }
+      }
+    }
+
+    let vp3dIn = null, vp3dOut = null;
 
     function drawLossChart() {
       const cv = document.getElementById('lossCanvas');
@@ -1479,24 +1704,103 @@
           </div>`).join('')
         : `<div class="text-[var(--muted-foreground)]">暂无存档</div>`;
 
+      // Native 3D presets in Node 1
+      if (st.modality_3d && st.modality_3d.presets) {
+        const curKey = st.modality_3d.current ? st.modality_3d.current.key : 'chair';
+        const icons = { chair: '🪑', rocket: '🚀', house: '🏠', car: '🚗', table: '🪵' };
+        document.getElementById('preset3dBtns').innerHTML = st.modality_3d.presets.map(p =>
+          `<button onclick="select3D('${p.key}')" class="mini-btn ${p.key === curKey ? 'active' : ''}">${icons[p.key] || '🧊'} ${p.name}</button>`
+        ).join('');
+      }
+
       if (doProbe && st.model.ready) await runProbe(false);
       drawWires();
+    }
+
+    function setMode3D(m) {
+      mode3d = m;
+      document.getElementById('btn3dInOut').classList.toggle('active', m === '3d_in_out');
+      document.getElementById('btnTextTo3d').classList.toggle('active', m === 'text_to_3d');
+      document.getElementById('btnTextOnly').classList.toggle('active', m === 'text_only');
+      const is3d = m !== 'text_only';
+      document.getElementById('native3dInputBox').classList.toggle('hidden', !is3d);
+      document.getElementById('canvas3dInWrap').classList.toggle('hidden', m !== '3d_in_out');
+      document.getElementById('patch3dWrap').classList.toggle('hidden', m !== '3d_in_out');
+      document.getElementById('preset3dBtns').classList.toggle('hidden', m !== '3d_in_out');
+      document.getElementById('textTo3dQuickWrap').classList.toggle('hidden', m !== 'text_to_3d');
+      document.getElementById('native3dEmbedBox').classList.toggle('hidden', !is3d);
+      document.getElementById('native3dHeadBox').classList.toggle('hidden', !is3d);
+      document.getElementById('native3dOutBox').classList.toggle('hidden', !is3d);
+      if (m === 'text_to_3d') {
+        setProbeText(lastStatus?.modality_3d?.current?.prompt || '椅子');
+      }
+      runProbe(true).then(() => scheduleAutoLayout(true, false));
+    }
+
+    async function select3D(key) {
+      try {
+        const res = await api('/api/3d/select', {
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ key })
+        });
+        if (res.current_3d && res.current_3d.prompt) setProbeText(res.current_3d.prompt);
+        await refreshStatus(true);
+        showToast(`已切换原生 3D 输入模型：${res.current_3d.name}`);
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    async function pickTextTo3DWord(word) {
+      setProbeText(word);
+      await runProbe(true);
+    }
+
+    async function upload3DFile(files) {
+      if (!files || !files.length) return;
+      const f = files[0];
+      const fd = new FormData(); fd.append('file', f);
+      try {
+        const res = await api('/api/3d/upload', { method: 'POST', body: fd });
+        document.getElementById('meshFileInput').value = '';
+        if (mode3d !== '3d_in_out') setMode3D('3d_in_out');
+        setProbeText(res.current_3d.prompt || '模型');
+        showToast(`已解析真实 3D 文件「${f.name}」(${res.current_3d.vertex_count}顶点) → 切出 6 个 3D 块！`);
+        await refreshStatus(true);
+      } catch (e) { showToast(e.message, true); }
+    }
+
+    async function runTrain3D(steps = 200) {
+      const btn = document.getElementById('btnTrain3D');
+      const logEl = document.getElementById('train3dLogLine');
+      if (btn) { btn.disabled = true; btn.textContent = '🔥 RTX 4060 正在反传训练 3D 权重...'; }
+      try {
+        const res = await api('/api/3d/train', {
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ steps, lr: 0.025 })
+        });
+        if (logEl) {
+          logEl.innerHTML = `✅ <strong>训练完成 (${res.elapsed_s}s)</strong>：3D Loss 从 <strong>${res.start_loss}</strong> → <strong style="color:var(--success)">${res.end_loss}</strong>（累计 ${res.total_3d_steps} 步）！现在切「✨ 文字→3D输出」点椅子/火箭/房子试试！`;
+        }
+        pulse(['node-loss', 'node-lmhead', 'node-ffn', 'node-blend', 'node-embed', 'node-text'], 'pulse-bwd', 45);
+        await runProbe(true);
+        showToast(`原生 3D 训练完成！Loss ${res.start_loss} → ${res.end_loss}`);
+      } catch (e) {
+        showToast(e.message, true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '🧊 RTX 4060 训原生 3D (200步 · ~1秒)'; }
+      }
     }
 
     function debouncedProbe() { clearTimeout(probeTimer); probeTimer = setTimeout(() => runProbe(true), 220); }
     function pickFocusRow(r) { focusRowIdx = r; if (lastProbe) renderProbe(lastProbe); }
 
     async function runProbe(animate = true) {
-      const text = document.getElementById('probeInput').value.trim();
-      if (!text) return;
+      const text = document.getElementById('probeInput').value.trim() || '椅子';
       try {
         const r = await api('/api/model/inspect_forward', {
-          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ text })
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ text, mode_3d: mode3d })
         });
         lastProbe = r;
         if (focusRowIdx >= r.tokens.length) focusRowIdx = r.tokens.length - 1;
         renderProbe(r);
-        if (animate) pulse(['node-text', 'node-embed', 'node-q', 'node-k', 'node-v', 'node-head0', 'node-head1', 'node-blend', 'node-ffn', 'node-lmhead'], 'pulse-fwd', 40);
+        if (animate) pulse(['node-text', 'node-embed', 'node-q', 'node-k', 'node-v', 'node-head0', 'node-head1', 'node-blend', 'node-ffn', 'node-lmhead', 'node-loss'], 'pulse-fwd', 35);
       } catch (_) {}
     }
 
@@ -1544,14 +1848,60 @@
       document.getElementById('ruleLm').innerHTML =
         `<div><strong>生成时只做 1 次「1行 × 整张词表」：</strong><br/>h<sub>last</sub> [<strong>1</strong> × <span class="dim-cancel">${D}</span>] @ W_tokᵀ [<span class="dim-cancel">${D}</span> × <strong>${V}</strong>] = <strong>Logits [1 × ${V}]</strong>（给全词表 ${V} 个词挨个打分！）</div>`;
 
-      document.getElementById('xFullLabel').textContent = r.is_complete
-        ? `完整矩阵 X = W_tok[ids] [${S} × ${D}]（100%全显）：`
-        : `矩阵 X [${S} × ${D}]（显示前 ${r.shown_d} 维）：`;
+      document.getElementById('xFullLabel').textContent = mode3d === '3d_in_out'
+        ? `统一输入矩阵 X = Concat(X_3d[6×${D}], X_text) [${S} × ${D}]：`
+        : (mode3d === 'text_to_3d'
+            ? `统一输入矩阵 X = Concat(X_text, 3D输出槽[6×${D}]) [${S} × ${D}]：`
+            : (r.is_complete ? `完整矩阵 X = W_tok[ids] [${S} × ${D}]（100%全显）：` : `矩阵 X [${S} × ${D}]（显示前 ${r.shown_d} 维）：`));
 
-      // Node 1: Byte-Level BPE Token ID chips
-      document.getElementById('idChips').innerHTML = r.tokens.map((t, i) =>
-        `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-mono text-[11px]">${escapeHtml(t)}→<strong style="color:var(--chart-1)">${r.ids[i]}</strong></span>`
-      ).join('');
+      // Native 3D Matrices & Live 360° 3D Viewports (Node 1, Node 2, Node 7, Node 8)!
+      if (r.native_3d && mode3d !== 'text_only') {
+        const n3 = r.native_3d;
+        const geoCols = ['cx', 'cy', 'cz', 'sx', 'sy', 'sz'];
+        const partLbls = (n3.input_3d.part_names || ['0','1','2','3','4','5']).map((n, i) => `🧊${i}${n.slice(0,2)}`);
+        const outLbls = (n3.ref_part_names || ['0','1','2','3','4','5']).map((n, i) => `🧊出${i}`);
+
+        // Node 1: 3D Input Canvas + PatchFeat [6x6]
+        if (!vp3dIn) vp3dIn = new Mini3DViewport('canvas3dIn');
+        if (!vp3dOut) vp3dOut = new Mini3DViewport('canvas3dOut');
+        if (mode3d === '3d_in_out') {
+          vp3dIn.setData(n3.input_3d.parts, n3.input_3d.colors, n3.input_3d.sample_points);
+          document.getElementById('mesh3dMetaTag').textContent = `${n3.input_3d.name} · ${n3.input_3d.vertex_count}顶点 · 切6块`;
+          document.getElementById('matPatch3dBox').innerHTML = renderCompactMat(n3.patch_feat_6x6, partLbls, -1, 0, true, geoCols);
+        }
+
+        // Node 2: W_3d_in [6xD] (for 3d_in_out) OR slot_3d [6xD] (for text_to_3d)
+        if (mode3d === '3d_in_out') {
+          document.getElementById('n3dEmbTitle').textContent = `🧊 3D 编码矩阵 W_3d_in [6×${D}]（几何 → ${D}维向量）`;
+          document.getElementById('n3dEmbFormula').textContent = `PatchFeat[6×6] @ W_3d_in[6×${D}] = X_3d[6×${D}] → 竖着拼接在文字前面进同一个 Transformer！`;
+          document.getElementById('matW3dInBox').innerHTML = renderCompactMat(n3.w3d_in, geoCols, -1, 0, true);
+        } else {
+          document.getElementById('n3dEmbTitle').textContent = `✨ 6 个可学习 3D 输出槽位 slot_3d [6×${D}]`;
+          document.getElementById('n3dEmbFormula').textContent = `拼在文字后面！在节点 4 多头注意力里，这 6 个槽位会主动去“看”前面文字（如「火箭」），再解码出 3D！`;
+          document.getElementById('matW3dInBox').innerHTML = renderCompactMat(n3.slot_3d, outLbls, -1, 0, true);
+        }
+
+        // Node 7: Native 3D Output Head W_3d_out [D×6] & Pred3D [6×6] & .obj preview
+        document.getElementById('n3dMseBadge').textContent = `3D误差 MSE=${n3.mse_3d.toFixed(4)}`;
+        document.getElementById('matW3dOutBox').innerHTML = renderCompactMat(n3.w3d_out, Array.from({length: n3.w3d_out.length}, (_, i) => `d${i}`), -1, 0, true, geoCols);
+        document.getElementById('matPred3dBox').innerHTML = renderCompactMat(n3.pred_3d, outLbls, -1, 0, true, geoCols);
+        document.getElementById('objPreviewPre').textContent = n3.obj_preview || '';
+
+        // Node 8: Live 360° 3D Output Viewport!
+        vp3dOut.setData(n3.pred_3d, n3.ref_colors, []);
+        document.getElementById('out3dStepBadge').textContent = `3D训练 ${n3.train_3d_steps} 步 · MSE=${n3.mse_3d.toFixed(3)}`;
+        document.getElementById('out3dOverlay').textContent = n3.mse_3d < 0.03
+          ? `✅ 已成型！(MSE=${n3.mse_3d.toFixed(4)}) 拖动可 360° 旋转，点下方导出真 .obj/.glb！`
+          : `随机初始权重输出 (MSE=${n3.mse_3d.toFixed(3)}) — 点下方「🧊 训原生 3D」1秒看它成型！`;
+      }
+
+      // Node 1: Byte-Level BPE Token ID chips (distinguishing 3D tokens vs Text tokens!)
+      document.getElementById('idChips').innerHTML = r.tokens.map((t, i) => {
+        const is3d = (r.token_types && r.token_types[i] !== 'text');
+        return is3d
+          ? `<span class="px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-500/70 font-mono text-[11px] text-cyan-300 font-bold">${escapeHtml(t)} (3D向量)</span>`
+          : `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-mono text-[11px]">${escapeHtml(t)}→<strong style="color:var(--chart-1)">${r.ids[i]}</strong></span>`;
+      }).join('');
 
       // Node 2, 3A/3B/3C, 5, 6: Complete GPU Matrices + ALL 3 RMSNorms + Per-Head Y0/Y1 + Concat + Gate/Up/Mul!
       document.getElementById('matXBox').innerHTML = renderCompactMat(r.x_slice, lbls, focusRowIdx);
@@ -2554,6 +2904,7 @@ h = x_mid + self.w_down(F.silu(self.w_gate(x_n2)) * self.w_up(x_n2))</pre>`;
     // Boot
     connectTrainWS();
     connectGenWS();
+    setProbeText('椅子');
     refreshStatus(true).then(() => {
       requestAnimationFrame(() => requestAnimationFrame(() => focusZone('embed')));
     });

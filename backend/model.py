@@ -169,6 +169,11 @@ class MiniTextGPT(nn.Module):
         super().__init__()
         self.cfg = cfg
         self.tok_emb = nn.Embedding(cfg.vocab_size, cfg.d_model)
+        # Native 3D Modality Encoder / Learnable 3D Output Slots / 3D Geometry Decoder Head
+        self.enc_3d = nn.Linear(6, cfg.d_model, bias=False)      # PatchFeat [6] -> [D]
+        self.slot_3d = nn.Parameter(torch.randn(6, cfg.d_model) * 0.08)  # 6 learnable 3D output query tokens
+        self.dec_3d = nn.Linear(cfg.d_model, 6, bias=False)      # H_3d [D] -> [cx,cy,cz,sx,sy,sz]
+
         self.layers = nn.ModuleList([TransformerBlock(cfg) for _ in range(cfg.n_layers)])
         self.final_norm = RMSNorm(cfg.d_model)
         self.lm_head = nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
@@ -176,6 +181,9 @@ class MiniTextGPT(nn.Module):
         self.lm_head.weight = self.tok_emb.weight
 
         self.apply(self._init_weights)
+        # Slightly larger init for 3D projector so initial matrices are visually expressive
+        nn.init.normal_(self.enc_3d.weight, mean=0.0, std=0.25)
+        nn.init.normal_(self.dec_3d.weight, mean=0.0, std=0.25)
         self.register_buffer("rope_cos", None, persistent=False)
         self.register_buffer("rope_sin", None, persistent=False)
 
@@ -201,11 +209,27 @@ class MiniTextGPT(nn.Module):
         c = self.cfg
         return [
             {"module": "词表嵌入 nn.Embedding", "formula": "W_tok[token_ids] (直接查表，无需 One-Hot)", "shape": f"[{c.vocab_size} × {c.d_model}]", "params": c.vocab_size * c.d_model},
+            {"module": "🧊 原生 3D 输入编码器 W_3d_in", "formula": "PatchFeat[6×6] @ W_3d_in[6×D] → X_3d[6×D]", "shape": f"[6 × {c.d_model}]", "params": 6 * c.d_model},
+            {"module": "🧊 原生 3D 输出槽位 + 解码头 W_3d_out", "formula": "H_3d[6×D] @ W_3d_out[D×6] → Pred3D[6×6]", "shape": f"[{c.d_model} × 6] + 6×[{c.d_model}]", "params": 12 * c.d_model},
             {"module": f"注意力 Q/K/V/O (×{c.n_layers}层)", "formula": "X_norm @ W_Q/K/V, Out @ W_O", "shape": f"4 × [{c.d_model} × {c.d_model}] (H={c.n_heads}, d_k={c.d_head})", "params": c.n_layers * 4 * c.d_model * c.d_model},
             {"module": f"SwiGLU FFN (×{c.n_layers}层)", "formula": "(SiLU(xW_g) ⊙ xW_u) @ W_d", "shape": f"[{c.d_model} → {c.d_ff} → {c.d_model}]", "params": c.n_layers * 3 * c.d_model * c.d_ff},
             {"module": "RMSNorm 缩放向量", "formula": "x / rms(x) ⊙ γ", "shape": f"{2 * c.n_layers + 1} × [{c.d_model}]", "params": (2 * c.n_layers + 1) * c.d_model},
             {"module": "LM Head 输出头", "formula": "Norm(H) @ W_tokᵀ (权重共享)", "shape": f"[{c.d_model} × {c.vocab_size}]", "params": 0},
         ]
+
+    def forward_embeds(self, x: torch.Tensor, return_attn: bool = False):
+        """Run the exact same Transformer trunk on ANY unified [B, T_total, D] multimodal embeddings (Text + 3D!)."""
+        B, T, _ = x.shape
+        cos, sin = self._get_rope(0, T, x.device)
+        last_attn = None
+        for i, block in enumerate(self.layers):
+            x, _, attn_w = block(x, cos, sin, past_kv=None, return_attn=(return_attn and i == len(self.layers) - 1))
+            if attn_w is not None:
+                last_attn = attn_w
+        h_raw = x
+        h_norm = self.final_norm(h_raw)
+        logits = self.lm_head(h_norm)
+        return h_raw, h_norm, logits, last_attn
 
     def forward(
         self,

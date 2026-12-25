@@ -5,16 +5,25 @@ Run with: python -m backend.server  (or python backend/server.py)
 from __future__ import annotations
 import asyncio
 import json
+import time
 from pathlib import Path
 from typing import List, Optional, Set
 
 import torch
+import torch.nn.functional as F
 import uvicorn
 from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from backend.corpus import CorpusManager, STARTER_PRESETS
+from backend.mesh3d import (
+    BUILTIN_3D_MODELS,
+    get_builtin_3d,
+    parse_uploaded_3d_mesh,
+    parts_to_glb_bytes,
+    parts_to_obj_text,
+)
 from backend.model import GPTConfig, MiniTextGPT
 from backend.tokenizer import ByteBPETokenizer
 from backend.trainer import TrainerEngine
@@ -35,6 +44,14 @@ class AppState:
         self.trainer = TrainerEngine()
         self.ws_clients: Set[WebSocket] = set()
         self.loop: Optional[asyncio.AbstractEventLoop] = None
+        # Native 3D modality state
+        self.current_3d: dict = get_builtin_3d("chair")
+        self.custom_3d_models: List[dict] = []
+        self.last_pred_3d: List[List[float]] = []
+        self.last_pred_colors: List[str] = list(self.current_3d["colors"])
+        self.last_pred_part_names: List[str] = list(self.current_3d["part_names"])
+        self.train_3d_steps: int = 0
+        self.last_3d_loss: Optional[float] = None
 
     def device_info(self) -> dict:
         if torch.cuda.is_available():
@@ -84,6 +101,8 @@ async def on_startup():
             "床前明月光，疑是地上霜。举头望明月，低头思故乡。",
             "春眠不觉晓，处处闻啼鸟。夜来风雨声，花落知多少。",
             "白日依山尽，黄河入海流。欲穷千里目，更上一层楼。",
+            "椅子：四条腿的木头靠背椅子。火箭：带尖头和尾翼的红色火箭。",
+            "房子：带红屋顶和烟囱的小房子。汽车：四个车轮的蓝色小汽车。桌子：四条腿的棕色书桌。",
         ])
         STATE.corpus.add_text("默认精简语料（可直接改写）", starter, source="paste")
         STATE.tokenizer = ByteBPETokenizer.train_from_texts(STATE.corpus.all_texts(), num_merges=80)
@@ -127,6 +146,16 @@ class TrainStartReq(BaseModel):
 
 class InspectForwardReq(BaseModel):
     text: str
+    mode_3d: str = "3d_in_out"  # "text_only" | "3d_in_out" | "text_to_3d"
+
+
+class Select3DReq(BaseModel):
+    key: str
+
+
+class Train3DReq(BaseModel):
+    steps: int = 200
+    lr: float = 0.025
 
 
 class ReplaceAndInitReq(BaseModel):
@@ -190,17 +219,137 @@ async def get_status():
             "global_step": STATE.trainer.global_step,
             "history": STATE.trainer.history[-200:],
         },
+        "modality_3d": {
+            "current": STATE.current_3d,
+            "presets": [{"key": k, "name": v["name"], "prompt": v["prompt"]} for k, v in BUILTIN_3D_MODELS.items()],
+            "custom_count": len(STATE.custom_3d_models),
+            "train_3d_steps": STATE.train_3d_steps,
+            "last_3d_loss": STATE.last_3d_loss,
+        },
         "checkpoints": STATE.list_checkpoints(),
     }
 
 
 @app.get("/api/code/{module_name}")
 async def get_source_code(module_name: str):
-    allowed = {"tokenizer": "tokenizer.py", "model": "model.py", "trainer": "trainer.py", "corpus": "corpus.py"}
+    allowed = {"tokenizer": "tokenizer.py", "model": "model.py", "trainer": "trainer.py", "corpus": "corpus.py", "mesh3d": "mesh3d.py"}
     if module_name not in allowed:
         raise HTTPException(status_code=404, detail="Unknown module")
     path = ROOT_DIR / "backend" / allowed[module_name]
     return {"filename": f"backend/{allowed[module_name]}", "code": path.read_text(encoding="utf-8")}
+
+
+# -------------------- Native 3D Modality Routes --------------------
+@app.post("/api/3d/select")
+async def select_3d_model(req: Select3DReq):
+    if req.key in BUILTIN_3D_MODELS:
+        STATE.current_3d = get_builtin_3d(req.key)
+    else:
+        found = next((m for m in STATE.custom_3d_models if m["key"] == req.key), None)
+        if not found:
+            raise HTTPException(status_code=404, detail="未找到该 3D 模型")
+        STATE.current_3d = found
+    return {"ok": True, "current_3d": STATE.current_3d}
+
+
+@app.post("/api/3d/upload")
+async def upload_3d_file(file: UploadFile = File(...)):
+    try:
+        raw = await file.read()
+        parsed = parse_uploaded_3d_mesh(file.filename or "model.obj", raw)
+        STATE.current_3d = parsed
+        STATE.custom_3d_models = [m for m in STATE.custom_3d_models if m["key"] != parsed["key"]] + [parsed]
+        return {"ok": True, "current_3d": parsed}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"3D 模型解析失败：{e}")
+
+
+@app.post("/api/3d/train")
+async def train_native_3d(req: Train3DReq):
+    """Real RTX 4060 batched GPU training for BOTH Native 3D Input->3D Output AND One-Sentence Text->3D Output!"""
+    if STATE.model is None or STATE.tokenizer is None:
+        raise HTTPException(status_code=400, detail="请先初始化模型")
+    if STATE.trainer.is_running:
+        STATE.trainer.stop()
+
+    def _run_batched():
+        device = next(STATE.model.parameters()).device
+        all_3d = [get_builtin_3d(k) for k in BUILTIN_3D_MODELS.keys()] + list(STATE.custom_3d_models)
+        parts_b = torch.tensor([x["parts"] for x in all_3d], dtype=torch.float32, device=device)  # [B, 6, 6]
+        B = parts_b.size(0)
+
+        p_seqs = [STATE.tokenizer.encode(x["prompt"], add_bos=True)[:6] for x in all_3d]
+        max_p = max(len(s) for s in p_seqs)
+        p_b = torch.tensor([s + [STATE.tokenizer.pad_id] * (max_p - len(s)) for s in p_seqs], dtype=torch.long, device=device)
+
+        c_seqs = [STATE.tokenizer.encode(x["caption"], add_bos=True, add_eos=True)[:18] for x in all_3d]
+        max_c = max(len(s) for s in c_seqs)
+        c_in = torch.tensor([s[:-1] + [STATE.tokenizer.pad_id] * (max_c - len(s)) for s in c_seqs], dtype=torch.long, device=device)
+        c_tgt = torch.tensor([s[1:] + [-100] * (max_c - len(s)) for s in c_seqs], dtype=torch.long, device=device)
+
+        STATE.model.train()
+        optimizer = torch.optim.AdamW(STATE.model.parameters(), lr=req.lr, weight_decay=0.002)
+        t0 = time.perf_counter()
+        steps = max(20, min(1000, int(req.steps)))
+        loss_hist = []
+
+        for s in range(1, steps + 1):
+            optimizer.zero_grad(set_to_none=True)
+
+            # Task A (Batched): Native 3D Input [B,6,6] -> W_3d_in -> Concat with caption text -> reconstruct 3D + caption CE!
+            x_a = torch.cat([STATE.model.enc_3d(parts_b), STATE.model.tok_emb(c_in)], dim=1)
+            _, h_a, logits_a, _ = STATE.model.forward_embeds(x_a)
+            loss_recon = F.mse_loss(STATE.model.dec_3d(h_a[:, :6, :]), parts_b)
+            loss_cap = F.cross_entropy(logits_a[:, 6:, :].reshape(-1, logits_a.size(-1)), c_tgt.reshape(-1), ignore_index=-100)
+
+            # Task B (Batched): One-Sentence Text ("椅子"/"火箭"/...) + 6 learnable 3D output slots -> Native 3D Output!
+            slots_b = STATE.model.slot_3d.unsqueeze(0).expand(B, -1, -1)
+            x_b = torch.cat([STATE.model.tok_emb(p_b), slots_b], dim=1)
+            _, h_b, _, _ = STATE.model.forward_embeds(x_b)
+            loss_t23d = F.mse_loss(STATE.model.dec_3d(h_b[:, -6:, :]), parts_b)
+
+            loss = loss_recon + 1.5 * loss_t23d + 0.08 * loss_cap
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(STATE.model.parameters(), 1.5)
+            optimizer.step()
+            STATE.train_3d_steps += 1
+            if s == 1 or s % max(1, steps // 20) == 0 or s == steps:
+                loss_hist.append({"step": STATE.train_3d_steps, "loss": round(float(loss.item()), 4)})
+
+        STATE.model.eval()
+        STATE.last_3d_loss = loss_hist[-1]["loss"]
+        return {
+            "ok": True,
+            "steps": steps,
+            "total_3d_steps": STATE.train_3d_steps,
+            "start_loss": loss_hist[0]["loss"],
+            "end_loss": loss_hist[-1]["loss"],
+            "elapsed_s": round(time.perf_counter() - t0, 2),
+            "history": loss_hist,
+        }
+
+    return await asyncio.to_thread(_run_batched)
+
+
+@app.get("/api/3d/export/{fmt}")
+async def export_3d_output(fmt: str):
+    if not STATE.last_pred_3d:
+        raise HTTPException(status_code=400, detail="还没有生成 3D 输出，请先刷新画布")
+    if fmt == "obj":
+        obj_txt = parts_to_obj_text(STATE.last_pred_3d, STATE.last_pred_part_names)
+        return Response(
+            content=obj_txt.encode("utf-8"),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="mini_llm_output.obj"'},
+        )
+    elif fmt == "glb":
+        glb_bytes = parts_to_glb_bytes(STATE.last_pred_3d, STATE.last_pred_colors)
+        return Response(
+            content=glb_bytes,
+            media_type="model/gltf-binary",
+            headers={"Content-Disposition": 'attachment; filename="mini_llm_output.glb"'},
+        )
+    raise HTTPException(status_code=400, detail="格式仅支持 obj 或 glb")
 
 
 # Step 1: Corpus
@@ -330,22 +479,45 @@ async def init_model(req: InitModelReq):
 
 @app.post("/api/model/inspect_forward")
 async def inspect_forward(req: InspectForwardReq):
-    """Run one real PyTorch forward pass and return real tensor slices (X, W_Q/K/V, Q/K/V, Attn, H_out, Top-6)."""
+    """Run one real PyTorch forward pass (Pure Text | Native 3D Input+Output | Text->3D Output) and return EVERY tensor!"""
     if STATE.model is None or STATE.tokenizer is None:
         raise HTTPException(status_code=400, detail="请先初始化模型")
-    text = req.text.strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="请输入至少 1 个测试字符")
+    text = req.text.strip() or STATE.current_3d.get("prompt", "椅子")
+    mode_3d = req.mode_3d if req.mode_3d in ("text_only", "3d_in_out", "text_to_3d") else "3d_in_out"
 
-    ids = STATE.tokenizer.encode(text, add_bos=True)[: min(20, STATE.model.cfg.max_seq_len)]
-    tokens = [STATE.tokenizer.token_display(i) for i in ids]
+    ids = STATE.tokenizer.encode(text, add_bos=True)[: min(12, STATE.model.cfg.max_seq_len)]
+    txt_tokens = [STATE.tokenizer.token_display(i) for i in ids]
     device = next(STATE.model.parameters()).device
 
     STATE.model.eval()
     with torch.no_grad():
-        idx = torch.tensor([ids], dtype=torch.long, device=device)  # [1, T]
-        x_emb = STATE.model.tok_emb(idx)  # [1, T, D]
+        idx = torch.tensor([ids], dtype=torch.long, device=device)  # [1, T_txt]
+        x_txt = STATE.model.tok_emb(idx)  # [1, T_txt, D]
+
+        parts_in = STATE.current_3d["parts"]
+        parts_t = torch.tensor([parts_in], dtype=torch.float32, device=device)  # [1, 6, 6]
+        x_3d_in = STATE.model.enc_3d(parts_t)  # [1, 6, D]
+        slots_3d = STATE.model.slot_3d.unsqueeze(0)  # [1, 6, D]
+
+        # Build unified multimodal input embedding sequence X [1, T_total, D]!
+        if mode_3d == "3d_in_out":
+            x_emb = torch.cat([x_3d_in, x_txt], dim=1)
+            tokens = [f"🧊{i}" for i in range(6)] + txt_tokens
+            token_types = ["3d_in"] * 6 + ["text"] * len(txt_tokens)
+            ids_full = [-(i + 1) for i in range(6)] + ids
+        elif mode_3d == "text_to_3d":
+            x_emb = torch.cat([x_txt, slots_3d], dim=1)
+            tokens = txt_tokens + [f"🧊出{i}" for i in range(6)]
+            token_types = ["text"] * len(txt_tokens) + ["3d_out"] * 6
+            ids_full = ids + [-(i + 10) for i in range(6)]
+        else:
+            x_emb = x_txt
+            tokens = txt_tokens
+            token_types = ["text"] * len(txt_tokens)
+            ids_full = ids
+
         blk0 = STATE.model.layers[0]
+        B_sz, T_cur, D_cur = x_emb.shape
 
         # RMSNorm 1 (before Attention)
         rms1_vals = torch.sqrt(x_emb[0].pow(2).mean(dim=-1) + 1e-6).float().cpu().tolist()
@@ -354,12 +526,11 @@ async def inspect_forward(req: InspectForwardReq):
         k0 = blk0.attn.w_k(x_n1)[0]
         v0 = blk0.attn.w_v(x_n1)[0]
 
-        cos, sin = STATE.model._get_rope(0, idx.size(1), device)
+        cos, sin = STATE.model._get_rope(0, T_cur, device)
         attn_delta0, _, attn_w0 = blk0.attn(x_n1, cos, sin, return_attn=True)
         x_mid0 = (x_emb + attn_delta0)[0]
 
         # Explicit per-head split -> Q_h @ K_h^T / sqrt(d_k) -> Mask(-inf) -> Softmax -> Y_h -> Concat
-        B_sz, T_cur, D_cur = x_n1.shape
         H_cur = blk0.attn.n_heads
         dh_cur = blk0.attn.d_head
         qh = q0.view(1, T_cur, H_cur, dh_cur).transpose(1, 2)
@@ -382,13 +553,29 @@ async def inspect_forward(req: InspectForwardReq):
         ffn_mid0 = ffn_gate0 * ffn_up0
         ffn_down0 = blk0.ffn.w_down(ffn_mid0)
 
-        logits, _, _, attn_w = STATE.model(idx, return_attn=True)
-        h = x_emb
-        for blk in STATE.model.layers:
-            h, _, _ = blk(h, cos, sin)
-        h_raw0 = h[0]
+        h_raw_b, h_norm_b, logits, attn_w = STATE.model.forward_embeds(x_emb, return_attn=True)
+        h_raw0 = h_raw_b[0]
         rms3_vals = torch.sqrt(h_raw0.pow(2).mean(dim=-1) + 1e-6).float().cpu().tolist()
-        h_out = STATE.model.final_norm(h)[0]  # [T, D]
+        h_out = h_norm_b[0]  # [T, D]
+
+        # Native 3D Output Decoding: H_3d [6 x D] @ W_3d_out [D x 6] -> Pred3D [6 x 6]!
+        h_3d_slice_t = h_out[:6] if mode_3d == "3d_in_out" else h_out[-6:]
+        pred_3d_t = STATE.model.dec_3d(h_3d_slice_t)  # [6, 6]
+        pred_3d_list = [[round(float(v), 3) for v in row] for row in pred_3d_t.float().cpu().tolist()]
+
+        # Pick best matching color palette when user types a known 3D object name in text_to_3d mode
+        ref_item = STATE.current_3d
+        if mode_3d == "text_to_3d":
+            for bm in BUILTIN_3D_MODELS.values():
+                if bm["name"] in text:
+                    ref_item = bm
+                    break
+        target_t = torch.tensor(ref_item["parts"], dtype=torch.float32, device=device)
+        mse_3d = round(float(F.mse_loss(pred_3d_t, target_t).item()), 4)
+        STATE.last_pred_3d = pred_3d_list
+        STATE.last_pred_colors = list(ref_item["colors"])
+        STATE.last_pred_part_names = list(ref_item["part_names"])
+        obj_preview = "\n".join(parts_to_obj_text(pred_3d_list, ref_item["part_names"]).splitlines()[:18])
 
         attn_avg = attn_w[0].mean(dim=0).float().cpu().tolist()
         attn_heads = [
@@ -436,11 +623,14 @@ async def inspect_forward(req: InspectForwardReq):
         wk_t = blk0.attn.w_k.weight.T
         wv_t = blk0.attn.w_v.weight.T
         wo_t = blk0.attn.w_o.weight.T
+        w3d_in_t = STATE.model.enc_3d.weight.T   # [6, D]
+        w3d_out_t = STATE.model.dec_3d.weight.T  # [D, 6]
         T_len = len(tokens)
 
     return {
         "tokens": tokens,
-        "ids": ids,
+        "token_types": token_types,
+        "ids": ids_full,
         "d_model": STATE.model.cfg.d_model,
         "d_head": dh_cur,
         "shown_d": cap_d,
@@ -483,6 +673,22 @@ async def inspect_forward(req: InspectForwardReq):
         "eos_id": STATE.tokenizer.eos_id,
         "top_next_per_pos": top_next_per_pos,
         "top_next": top_next_per_pos[-1],
+        "native_3d": {
+            "mode_3d": mode_3d,
+            "input_3d": STATE.current_3d,
+            "ref_colors": ref_item["colors"],
+            "ref_part_names": ref_item["part_names"],
+            "patch_feat_6x6": [[round(v, 2) for v in row] for row in parts_in],
+            "w3d_in": to_list_2d(w3d_in_t, 6, cap_d),
+            "x_3d_in": to_list_2d(x_3d_in[0], 6, cap_d),
+            "slot_3d": to_list_2d(STATE.model.slot_3d, 6, cap_d),
+            "h_3d_out": to_list_2d(h_3d_slice_t, 6, cap_d),
+            "w3d_out": to_list_2d(w3d_out_t, cap_d, 6),
+            "pred_3d": pred_3d_list,
+            "mse_3d": mse_3d,
+            "obj_preview": obj_preview,
+            "train_3d_steps": STATE.train_3d_steps,
+        },
     }
 
 
