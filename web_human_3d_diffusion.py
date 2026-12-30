@@ -26,7 +26,7 @@ from train_human_3d_diffusion import (
 )
 
 
-def _clothed_human_360_html(verts: np.ndarray, faces: np.ndarray, face_colors: np.ndarray, title: str = "3D 穿衣人类成品", height: int = 490) -> str:
+def _clothed_human_360_html(verts: np.ndarray, faces: np.ndarray, face_colors: np.ndarray, title: str = "3D 穿衣人类成品", height: int = 490, cull_body_faces: int = 27420) -> str:
     """Zero-CDN 360° draggable studio viewer supporting FULL PER-FACE RGB (skin + hair + top + skirt/pants + shoes!)."""
     if len(verts) == 0 or len(faces) == 0:
         return (
@@ -45,6 +45,7 @@ def _clothed_human_360_html(verts: np.ndarray, faces: np.ndarray, face_colors: n
         "n_verts": int(len(verts)),
         "n_faces": int(len(faces)),
         "title": title,
+        "cull_n": int(cull_body_faces),
     }, separators=(",", ":"))
 
     doc = f"""<!doctype html><html><head><meta charset="utf-8"><style>
@@ -125,13 +126,13 @@ function draw() {{
     pz[i] = y2;
   }}
 
-  // Keep front faces (and double-sided for thin skirt/hair hems!)
+  const cullN = DATA.cull_n || 0;
+  // Keep front faces (and double-sided for thin skirt/hair hems or Marching Cubes!)
   const order = [];
   for (let i=0;i<nF;i++) {{
     const a=F[i*3], b=F[i*3+1], d=F[i*3+2];
     const area2 = (px[b]-px[a])*(py[d]-py[a]) - (py[b]-py[a])*(px[d]-px[a]);
-    // Body mesh (first 27420 faces) is watertight -> backface cull for 2x speed; clothing/hair rendered double-sided!
-    if (i < 27420 && area2 > 0) continue;
+    if (i < cullN && area2 > 0) continue;
     order.push([i, (pz[a]+pz[b]+pz[d])*0.3333]);
   }}
   order.sort((u,v) => v[1] - u[1]);
@@ -147,7 +148,7 @@ function draw() {{
     const nz2 = fnz[i]*cp - ny1*sp;
     const ny2 = fnz[i]*sp + ny1*cp;
     const dotK = nx1*klx + ny2*kly + nz2*klz;
-    const key = i < 27420 ? Math.max(0, dotK) : Math.abs(dotK);
+    const key = i < cullN ? Math.max(0, dotK) : Math.abs(dotK);
     const rim = Math.max(0, -(nx1*rlx + ny2*rly + nz2*rlz)) * 0.22;
     const lit = 0.30 + 0.66 * key + rim;
     const pi = FC[i] * 3;
