@@ -342,7 +342,8 @@ def _extract_xyz_from_pt_obj(obj, n_pts: int = 2048) -> Optional[np.ndarray]:
 
 
 def load_cap3d_objaverse_shard(data_dir: Path, shard_name: str = "compressed_pcs_pt_08.zip", max_items: int = 16000) -> Tuple[np.ndarray, List[str]]:
-    """Download tiange/Cap3D Objaverse captions (56MB) + 1 point-cloud shard (~6.8GB) -> compact cached [N, 2048, 3] + captions!"""
+    """Download tiange/Cap3D full captions CSV (255MB, supports both 32-char Objaverse & 64-char Objaverse-XL!) + 1 point-cloud shard."""
+    import csv
     from huggingface_hub import hf_hub_download
 
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -354,18 +355,7 @@ def load_cap3d_objaverse_shard(data_dir: Path, shard_name: str = "compressed_pcs
         print(f"✅ 已加载缓存的 Cap3D Objaverse 图文 3D 库: {len(txts):,} 条真实长句描述 3D 模型！")
         return pts, txts
 
-    print("⬇️ [Cap3D 1/2] 下载 100 万条真实 Objaverse 3D 长句描述 (56 MB)...")
-    cap_gz = hf_hub_download(
-        repo_id="tiange/Cap3D",
-        filename="Objaverse_files/cap3d_captions.json.gz",
-        repo_type="dataset",
-        local_dir=str(data_dir / "cap3d_raw"),
-    )
-    with gzip.open(cap_gz, "rt", encoding="utf-8", errors="ignore") as f:
-        captions_map: Dict[str, str] = json.load(f)
-    print(f"   ✅ 已读取 {len(captions_map):,} 条 Objaverse 3D 文字描述！")
-
-    print(f"⬇️ [Cap3D 2/2] 下载真实 Objaverse 3D 点云包 PointCloud_pt_zips/{shard_name} (~6.8 GB，Colab 约 35~60 秒)...")
+    print(f"⬇️ [Cap3D 1/2] 确保真实 Objaverse 3D 点云包 PointCloud_pt_zips/{shard_name} 就绪...")
     zip_p = hf_hub_download(
         repo_id="tiange/Cap3D",
         filename=f"PointCloud_pt_zips/{shard_name}",
@@ -373,35 +363,59 @@ def load_cap3d_objaverse_shard(data_dir: Path, shard_name: str = "compressed_pcs
         local_dir=str(data_dir / "cap3d_raw"),
     )
 
+    with zipfile.ZipFile(zip_p, "r") as zf:
+        members = [m for m in zf.namelist() if m.endswith(".pt")]
+    needed_uids = {Path(m).stem for m in members}
+    print(f"   压缩包内共 {len(members):,} 个 3D 模型（示例 UID: {next(iter(needed_uids))[:16]}...）")
+
+    print("⬇️ [Cap3D 2/2] 下载完整 Cap3D_automated_Objaverse_full.csv（同时覆盖 Objaverse + Objaverse-XL 全部 UID）...")
+    csv_p = hf_hub_download(
+        repo_id="tiange/Cap3D",
+        filename="Cap3D_automated_Objaverse_full.csv",
+        repo_type="dataset",
+        local_dir=str(data_dir / "cap3d_raw"),
+    )
+    captions_map: Dict[str, str] = {}
+    with open(csv_p, "r", encoding="utf-8", errors="ignore") as f:
+        for row in csv.reader(f):
+            if len(row) >= 2 and row[0] in needed_uids:
+                cap = row[1].strip()
+                if len(cap) >= 5:
+                    captions_map[row[0]] = cap
+    print(f"   ✅ 精准匹配到 {len(captions_map):,} 条真实 3D 长句文字描述！")
+
     print("📦 正在直接从压缩包流式配对提取 2048 点真 3D + 详细英文描述（不占用额外磁盘）...")
     pts_list: List[np.ndarray] = []
     txt_list: List[str] = []
     t0 = time.perf_counter()
+    first_err = None
     with zipfile.ZipFile(zip_p, "r") as zf:
-        members = [m for m in zf.namelist() if m.endswith(".pt")]
-        print(f"   压缩包内共 {len(members):,} 个 3D 模型，正在配对提取...")
-        for i, m in enumerate(members):
+        for m in members:
             if len(txt_list) >= max_items:
                 break
             uid = Path(m).stem
             cap = captions_map.get(uid)
-            if not cap or len(cap.strip()) < 5:
+            if not cap:
                 continue
             try:
                 raw_bytes = zf.read(m)
                 obj = torch.load(io.BytesIO(raw_bytes), map_location="cpu", weights_only=False)
                 xyz = _extract_xyz_from_pt_obj(obj, n_pts=2048)
                 if xyz is None:
+                    if first_err is None:
+                        first_err = f"unexpected tensor shape: {type(obj)} {getattr(obj, 'shape', None)}"
                     continue
                 pts_list.append(xyz.astype(np.float16))
-                txt_list.append(cap.strip())
-            except Exception:
+                txt_list.append(cap)
+            except Exception as e:
+                if first_err is None:
+                    first_err = repr(e)
                 continue
             if len(txt_list) % 2000 == 0 and len(txt_list) > 0:
-                print(f"   已配对 {len(txt_list):,} 条 ({time.perf_counter()-t0:.1f}s) | 示例: {txt_list[-1][:70]}")
+                print(f"   已配对 {len(txt_list):,} 条 ({time.perf_counter()-t0:.1f}s) | 示例: {txt_list[-1][:75]}")
 
     if not pts_list:
-        raise RuntimeError("Cap3D 点云压缩包解析失败，请检查文件格式！")
+        raise RuntimeError(f"Cap3D 点云压缩包解析失败！matched_caps={len(captions_map)}, first_err={first_err}")
 
     pts_arr = np.stack(pts_list, axis=0)  # float16 [N, 2048, 3] (~180 MB)
     np.save(cache_pts, pts_arr)
