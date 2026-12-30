@@ -62,13 +62,18 @@ const c = document.getElementById('c');
 const ctx = c.getContext('2d');
 let yaw = 0.72, pitch = 0.48, zoom = 1.0, dragging = false, lx = 0, ly = 0;
 
-// Normalize bounding sphere
+// Use hero object bounds (ignoring giant ground planes) so main model fills the viewport!
+const fb = DATA.focus_bounds;
 let mnx=1e9,mny=1e9,mnz=1e9,mxx=-1e9,mxy=-1e9,mxz=-1e9;
-for (const t of tris) {{
-  for (let i=0;i<9;i+=3) {{
-    if(t[i]<mnx)mnx=t[i]; if(t[i]>mxx)mxx=t[i];
-    if(t[i+1]<mny)mny=t[i+1]; if(t[i+1]>mxy)mxy=t[i+1];
-    if(t[i+2]<mnz)mnz=t[i+2]; if(t[i+2]>mxz)mxz=t[i+2];
+if (fb && fb.length === 6) {{
+  [mnx,mny,mnz,mxx,mxy,mxz] = fb;
+}} else {{
+  for (const t of tris) {{
+    for (let i=0;i<9;i+=3) {{
+      if(t[i]<mnx)mnx=t[i]; if(t[i]>mxx)mxx=t[i];
+      if(t[i+1]<mny)mny=t[i+1]; if(t[i+1]>mxy)mxy=t[i+1];
+      if(t[i+2]<mnz)mnz=t[i+2]; if(t[i+2]>mxz)mxz=t[i+2];
+    }}
   }}
 }}
 const cx=(mnx+mxx)/2||0, cy=(mny+mxy)/2||0, cz=(mnz+mxz)/2||0;
@@ -156,7 +161,7 @@ c.addEventListener('pointermove', e => {{
 }});
 c.addEventListener('wheel', e => {{
   e.preventDefault();
-  zoom = Math.max(0.3, Math.min(3.5, zoom * (e.deltaY > 0 ? 0.9 : 1.1)));
+  zoom = Math.max(0.15, Math.min(25.0, zoom * (e.deltaY > 0 ? 0.88 : 1.14)));
   draw();
 }}, {{ passive: false }});
 window.addEventListener('resize', resize);
@@ -238,13 +243,26 @@ def run_blender_script(
         "# 2. Export lightweight evaluated triangles for 100% offline interactive 360 viewer\n"
         "_deps = bpy.context.evaluated_depsgraph_get()\n"
         "_tris = []\n"
+        "# Identify hero objects (exclude giant flat ground/floor planes when framing camera!)\n"
+        "def _is_giant_ground(_o):\n"
+        "    _nm = (_o.name or '').lower()\n"
+        "    _b = [_o.matrix_world @ Vector(_c) for _c in _o.bound_box]\n"
+        "    _dx = max(v.x for v in _b) - min(v.x for v in _b)\n"
+        "    _dy = max(v.y for v in _b) - min(v.y for v in _b)\n"
+        "    _dz = max(v.z for v in _b) - min(v.z for v in _b)\n"
+        "    _flat = _dz <= 0.08 * max(_dx, _dy, 1e-6)\n"
+        "    return (_flat and max(_dx, _dy) >= 12.0) or (_flat and any(k in _nm for k in ('ground', 'floor', 'plane', 'terrain')))\n"
+        "_hero = [o for o in meshes if not _is_giant_ground(o)] or meshes\n"
         "_mins = Vector((1e9, 1e9, 1e9))\n"
         "_maxs = Vector((-1e9, -1e9, -1e9))\n"
-        "for _i, _obj in enumerate(meshes):\n"
+        "for _obj in _hero:\n"
         "    for _c in _obj.bound_box:\n"
         "        _w = _obj.matrix_world @ Vector(_c)\n"
         "        _mins.x = min(_mins.x, _w.x); _mins.y = min(_mins.y, _w.y); _mins.z = min(_mins.z, _w.z)\n"
         "        _maxs.x = max(_maxs.x, _w.x); _maxs.y = max(_maxs.y, _w.y); _maxs.z = max(_maxs.z, _w.z)\n"
+        "for _i, _obj in enumerate(meshes):\n"
+        "    if _obj not in _hero:\n"
+        "        continue  # Don't let giant 100m black floor cover the offline 360 canvas\n"
         "    try:\n"
         "        _eo = _obj.evaluated_get(_deps)\n"
         "        _me = _eo.to_mesh()\n"
@@ -276,7 +294,7 @@ def run_blender_script(
         "    except Exception:\n"
         "        pass\n"
         f"with open({str(mesh_json_p)!r}, 'w', encoding='utf-8') as _f:\n"
-        "    json.dump({'n_objs': len(meshes), 'tris': _tris}, _f)\n"
+        "    json.dump({'n_objs': len(_hero), 'tris': _tris, 'focus_bounds': [round(_mins.x,3), round(_mins.y,3), round(_mins.z,3), round(_maxs.x,3), round(_maxs.y,3), round(_maxs.z,3)]}, _f)\n"
         "# 3. Render real Blender Cycles studio preview PNG\n"
         "try:\n"
         "    _sc = bpy.context.scene\n"
