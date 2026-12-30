@@ -433,10 +433,10 @@ def main():
                 )
             with gr.Column(scale=5):
                 with gr.Tabs():
-                    with gr.Tab("🧊 360° 交互式旋转预览（零CDN永不黑屏）"):
-                        viewer_360 = gr.HTML(value=_build_offline_3d_html(None))
-                    with gr.Tab("📸 真 Blender Cycles 光影渲染图"):
+                    with gr.Tab("📸 真 Blender Cycles 光影渲染图（100%必显）"):
                         preview_img = gr.Image(label="Blender Cycles 摄影棚实拍渲染", height=420)
+                    with gr.Tab("🧊 360° 交互式旋转预览（零CDN）"):
+                        viewer_360 = gr.HTML(value=_build_offline_3d_html(None))
                 with gr.Row():
                     glb_dl = gr.File(label="📦 下载 3D 模型 (.glb)")
                     blend_dl = gr.File(label="💾 下载 Blender 工程 (.blend)")
