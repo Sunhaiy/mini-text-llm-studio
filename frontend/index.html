@@ -154,21 +154,47 @@
       color: var(--error);
     }
     #viewport.panning { cursor: grabbing; }
+    #viewport.interacting .node-card { pointer-events: none; }
+    #viewport.interacting .wire-flow,
+    #viewport.interacting .wire-flow-rev { animation: none !important; }
     #world {
       position: absolute;
       left: 0;
       top: 0;
       transform-origin: 0 0;
       will-change: transform;
+      backface-visibility: hidden;
     }
     #wireSvg {
       position: absolute;
       left: 0;
       top: 0;
-      width: 5200px;
-      height: 3600px;
+      width: 1px;
+      height: 1px;
       pointer-events: none;
       overflow: visible;
+    }
+    #transformerBlockFrame {
+      position: absolute;
+      border: 2.5px dashed var(--chart-4);
+      border-radius: 20px;
+      background: rgba(167, 139, 250, 0.04);
+      pointer-events: none;
+      z-index: 0;
+    }
+    #transformerBlockBanner {
+      position: absolute;
+      top: -34px;
+      left: 16px;
+      padding: 4px 14px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 800;
+      background: var(--card);
+      border: 2px solid var(--chart-4);
+      color: var(--chart-4);
+      white-space: nowrap;
+      pointer-events: none;
     }
     .zone-tag {
       position: absolute;
@@ -185,26 +211,38 @@
     }
     .node-card {
       position: absolute;
+      z-index: 2;
       background: var(--card);
       border: 1.5px solid var(--border);
       border-radius: 14px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
       display: flex;
       flex-direction: column;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      contain: layout style;
     }
     .node-card.selected {
       border-color: var(--primary);
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 28%, transparent);
+      box-shadow: 0 0 0 2px var(--primary);
     }
     .node-card.pulse-fwd {
       border-color: var(--success);
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 34%, transparent);
+      box-shadow: 0 0 0 2px var(--success);
     }
     .node-card.pulse-bwd {
       border-color: var(--warning);
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 36%, transparent);
+      box-shadow: 0 0 0 2px var(--warning);
     }
+    /* Static CSS matrix primitives (bypasses Tailwind JIT MutationObserver for 5x faster DOM updates!) */
+    .mg-hdr { display: grid; gap: 2px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 10px; color: var(--muted-foreground); text-align: center; }
+    .mg-row { display: grid; gap: 2px; align-items: center; }
+    .mg-lbl { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
+    .mg-lbl-hl { color: var(--primary); font-weight: 700; }
+    .mg-lbl-3d { color: #22d3ee; font-weight: 700; }
+    .nc-pos { background: rgba(59,130,246,0.18); }
+    .nc-neg { background: rgba(239,68,68,0.16); }
+    .nc-3dp { background: rgba(6,182,212,0.22); border-color: rgba(34,211,238,0.55) !important; }
+    .nc-3dn { background: rgba(168,85,247,0.18); border-color: rgba(34,211,238,0.55) !important; }
+    .nc-hl  { border-color: var(--primary) !important; font-weight: 700; }
     .node-header {
       padding: 8px 12px;
       border-bottom: 1px solid var(--border);
@@ -297,10 +335,9 @@
       white-space: pre;
       user-select: text;
     }
-    @keyframes dashFlow { to { stroke-dashoffset: -28; } }
-    .wire-flow { stroke-dasharray: 8 6; animation: dashFlow 0.7s linear infinite; }
-    @keyframes dashFlowRev { to { stroke-dashoffset: 28; } }
-    .wire-flow-rev { stroke-dasharray: 8 6; animation: dashFlowRev 0.65s linear infinite; }
+    /* Static crisp dashed/solid wires (zero idle 60fps SVG re-rasterization!) */
+    .wire-flow { stroke-dasharray: 7 5; }
+    .wire-flow-rev { stroke-dasharray: 8 5; }
     #inspectorDrawer {
       position: fixed;
       top: 92px;
@@ -352,12 +389,14 @@
 
     <!-- Zone Camera Jumps -->
     <div class="flex items-center gap-1 shrink-0">
-      <button onclick="focusZone('embed')" class="mini-btn" style="border-color:var(--chart-1)">① 字→数字→向量</button>
-      <button onclick="focusZone('qkv')" class="mini-btn" style="border-color:var(--primary)">② 看清 W_Q/W_K/W_V</button>
-      <button onclick="focusZone('attn')" class="mini-btn" style="border-color:var(--chart-2)">③ 注意力算什么</button>
-      <button onclick="focusZone('out')" class="mini-btn" style="border-color:var(--warning)">④ 训练与生成</button>
+      <button onclick="focusZone('embed')" class="mini-btn" style="border-color:var(--chart-1)">① 字→向量</button>
+      <button onclick="focusZone('qkv')" class="mini-btn" style="border-color:var(--primary)">② Q/K/V</button>
+      <button onclick="focusZone('attn')" class="mini-btn" style="border-color:var(--chart-2)">③ 多头</button>
+      <button onclick="focusZone('repeat')" class="mini-btn" style="border-color:var(--chart-4)">🔁 看L层重复</button>
+      <button onclick="focusZone('out')" class="mini-btn" style="border-color:var(--warning)">④ 输出与训练</button>
+      <button onclick="quickSet8Layers()" class="mini-btn" style="border-color:var(--chart-4);color:var(--chart-4)" title="把模型切换为 8 层并在画布上直接画出 8 遍重复的 Transformer 块！">🧱 切8层看重复</button>
       <button onclick="fitView()" class="mini-btn">全览</button>
-      <button onclick="autoLayoutNodes(true, true)" class="mini-btn" title="自动拉开所有节点间距">📐 整理间距</button>
+      <button onclick="autoLayoutNodes(true, true)" class="mini-btn" title="自动拉开所有节点间距">📐 整理</button>
     </div>
 
     <!-- Train & Generate Controls -->
@@ -389,11 +428,16 @@
     <div id="world">
       <svg id="wireSvg"></svg>
 
+      <!-- Visual Dashed Frame Showing EXACT Start & End of 1 Transformer Block! -->
+      <div id="transformerBlockFrame" style="left:900px; top:0px; width:2100px; height:1200px;">
+        <div id="transformerBlockBanner">🔁 单个 Transformer 块（第 1 / 2 层 · 完整解剖）— 整个虚线框里的全套流程会原封不动重复 L 遍！</div>
+      </div>
+
       <!-- Zone Banners (auto-positioned horizontally by autoLayoutNodes) -->
-      <div id="zb0" class="zone-tag" style="left: 24px;">① 语料 &amp; Byte-BPE 分词 → 词嵌入 X &amp; RMSNorm①</div>
-      <div id="zb1" class="zone-tag" style="left: 1050px;">② 完整 8 列 W_Q/W_K/W_V → Q/K/V</div>
-      <div id="zb2" class="zone-tag" style="left: 1740px;">③ ✂ 拆成两组 4 列 → 双头独立算 → Concat 左右粘回 8 列</div>
-      <div id="zb3" class="zone-tag" style="left: 2940px;">④ SwiGLU FFN &amp; RMSNorm③ → Softmax② 猜词 → RTX 4060 训练 / 生成</div>
+      <div id="zb0" class="zone-tag" style="left: 24px;">① 入口（只走 1 遍）：分词/3D编码 → X</div>
+      <div id="zb1" class="zone-tag" style="left: 1050px;">② Transformer 块内：W_Q/W_K/W_V → 多头 → Concat → SwiGLU</div>
+      <div id="zb2" class="zone-tag" style="left: 1740px;">③ 🔁 重复全部 L 遍 Transformer 块（每层权重独立）</div>
+      <div id="zb3" class="zone-tag" style="left: 2940px;">④ 出口（只走 1 遍）：RMSNorm③ → 输出头 → 训练/生成</div>
 
       <!-- ==================== NODE 1: MODE-AWARE LEFT ENTRY (GEN: SINGLE INPUT | TRAIN: READ-ONLY SAMPLE) ==================== -->
       <div id="node-text" class="node-card" style="left:24px; top:18px; width:360px;">
@@ -738,6 +782,9 @@
           </div>
         </div>
       </div>
+
+      <!-- ==================== DYNAMIC REPEATED TRANSFORMER BLOCKS (ALL L LAYERS: 1..L!) ==================== -->
+      <div id="dynamicRepeatLayers"></div>
 
       <!-- ==================== NODE 7: STEP-BY-STEP NEXT-TOKEN PREDICTION & AUTOREGRESSIVE LOOP ==================== -->
       <div id="node-lmhead" class="node-card" style="left:3028px; top:18px; width:476px;">
@@ -1085,10 +1132,12 @@
     const HEAD_COLORS = ['--chart-1', '--chart-2', '--chart-3', '--chart-4'];
     const HEAD_RGBS = ['59,130,246', '34,197,94', '245,158,11', '167,139,250'];
     let curNumHeads = 2;
+    let curNumLayers = 2;
+    let inspectLayerIdx = 0;
 
     function getDynamicWires() {
       const wires = [
-        { from: 'node-text', to: 'node-embed', color: '--chart-1', label: 'token_ids (直接索引)' },
+        { from: 'node-text', to: 'node-embed', color: '--chart-1', label: 'token_ids / 3D几何' },
         { from: 'node-embed', to: 'node-q', color: '--chart-1', label: '× W_Q' },
         { from: 'node-embed', to: 'node-k', color: '--chart-2', label: '× W_K' },
         { from: 'node-embed', to: 'node-v', color: '--chart-3', label: '× W_V' },
@@ -1103,19 +1152,55 @@
         wires.push({ from: `node-head${h}`, to: 'node-blend', color: col, label: `Y${h} [T×${dh}]` });
       }
       wires.push(
-        { from: 'node-embed', to: 'node-blend', color: '--chart-4', residual: true, label: '⚡ 残差跳线① (+ X)：从 RMSNorm① 前的 X 直接跳过全部多头，加到 AttnOut 上！' },
+        { from: 'node-embed', to: 'node-blend', color: '--chart-4', residual: true, label: '⚡ 残差跳线① (+ X)：跳过全部多头直接加到 AttnOut 上！' },
         { from: 'node-blend', to: 'node-ffn', color: '--success', label: 'RMSNorm②' },
-        { from: 'node-blend', to: 'node-ffn', color: '--chart-4', residual: true, label: '⚡ 残差跳线② (+ X_mid)：跳过 FFN 直接加到 FFN_down 上！' },
-        { from: 'node-ffn', to: 'node-lmhead', color: '--chart-4', label: 'RMSNorm③' },
+        { from: 'node-blend', to: 'node-ffn', color: '--chart-4', residual: true, label: '⚡ 残差跳线② (+ X_mid)：跳过 SwiGLU 直接加到 FFN_down 上！' }
+      );
+
+      // Connect expanded Block -> ALL L repeated Transformer layer cards (1 -> 2 -> ... -> L) -> Node 7!
+      if (curNumLayers >= 1 && document.getElementById('node-rep-0')) {
+        wires.push({ from: 'node-ffn', to: 'node-rep-0', color: '--chart-4', label: `🔁 重复 ${curNumLayers} 遍` });
+        const splitHalf = curNumLayers >= 5 ? Math.ceil(curNumLayers / 2) : curNumLayers;
+        for (let li = 0; li < curNumLayers - 1; li++) {
+          const isColJump = (li === splitHalf - 1);
+          wires.push({
+            from: `node-rep-${li}`,
+            to: `node-rep-${li + 1}`,
+            color: '--chart-4',
+            vertical: !isColJump,
+            label: isColJump ? `第${li+1}层 → 第${li+2}层` : '',
+          });
+        }
+        wires.push({ from: `node-rep-${curNumLayers - 1}`, to: 'node-lmhead', color: '--success', label: `全部${curNumLayers}层完成 → RMSNorm③` });
+      } else {
+        wires.push({ from: 'node-ffn', to: 'node-lmhead', color: '--chart-4', label: 'RMSNorm③' });
+      }
+
+      wires.push(
         { from: 'node-lmhead', to: 'node-loss', color: '--success', vertical: true },
         { from: 'node-loss', to: 'node-embed', color: '--warning', backprop: true }
       );
       return wires;
     }
 
+    let transformRaf = 0;
+    let interactTimer = 0;
+    function markInteracting() {
+      const vp = document.getElementById('viewport');
+      if (vp && !vp.classList.contains('interacting')) vp.classList.add('interacting');
+      clearTimeout(interactTimer);
+      interactTimer = setTimeout(() => { if (vp) vp.classList.remove('interacting'); }, 140);
+    }
+
     function applyTransform() {
-      document.getElementById('world').style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
-      document.getElementById('zoomLabel').textContent = Math.round(view.scale * 100) + '%';
+      if (transformRaf) return;
+      transformRaf = requestAnimationFrame(() => {
+        transformRaf = 0;
+        const w = document.getElementById('world');
+        if (w) w.style.transform = `translate3d(${view.x.toFixed(1)}px, ${view.y.toFixed(1)}px, 0) scale(${view.scale.toFixed(4)})`;
+        const z = document.getElementById('zoomLabel');
+        if (z) z.textContent = Math.round(view.scale * 100) + '%';
+      });
     }
 
     function focusNode(nodeId) {
@@ -1154,7 +1239,7 @@
     }
 
     function autoLayoutNodes(force = false, alsoFit = false) {
-      const sig = `${curNumHeads}_${lastProbe ? lastProbe.tokens.length : 0}_${lastProbe ? lastProbe.d_model : 8}`;
+      const sig = `${curNumHeads}_${curNumLayers}_${mode3d}_${lastProbe ? lastProbe.tokens.length : 0}_${lastProbe ? lastProbe.d_model : 8}`;
       if (sig !== lastLayoutSig) {
         force = true;
         lastLayoutSig = sig;
@@ -1162,11 +1247,24 @@
       if (userDraggedNodes && !force) return;
       if (force) userDraggedNodes = false;
 
-      const COL_GAP = 152;
-      const ROW_GAP = 72;
-      const TOP_Y = 28;
+      const COL_GAP = 148;
+      const ROW_GAP = 64;
+      const TOP_Y = 38;
       const splitIds = Array.from({ length: curNumHeads }, (_, h) => `node-split${h}`);
       const headIds = Array.from({ length: curNumHeads }, (_, h) => `node-head${h}`);
+      const repIds = Array.from({ length: curNumLayers }, (_, li) => `node-rep-${li}`).filter(id => document.getElementById(id));
+
+      // Split repeated layer cards into 1 column (L<=4) or 2 balanced columns (L=5..8) so 8 layers look super neat!
+      const repCols = [];
+      if (repIds.length > 0) {
+        if (repIds.length >= 5) {
+          const half = Math.ceil(repIds.length / 2);
+          repCols.push(repIds.slice(0, half), repIds.slice(half));
+        } else {
+          repCols.push(repIds);
+        }
+      }
+
       const cols = [
         ['node-text'],
         ['node-embed'],
@@ -1175,10 +1273,11 @@
         headIds,
         ['node-blend'],
         ['node-ffn'],
+        ...repCols,
         ['node-lmhead', 'node-loss']
       ];
 
-      // 1. Measure natural widths & place every column horizontally with generous 152px gap
+      // 1. Measure natural widths & place every column horizontally
       let curX = 32;
       const colX = [];
       const colHeights = [];
@@ -1195,11 +1294,12 @@
           maxW = Math.max(maxW, el.offsetWidth);
           curY += el.offsetHeight + ROW_GAP;
         });
-        colHeights.push(curY - ROW_GAP - TOP_Y);
-        curX += maxW + COL_GAP;
+        colHeights.push(Math.max(0, curY - ROW_GAP - TOP_Y));
+        const gapHere = (ci >= 7 && ci < 7 + repCols.length - 1) ? 96 : COL_GAP;
+        curX += maxW + gapHere;
       });
 
-      // 2. Align every Track h horizontally: node-split{h} and node-head{h} share the exact same top Y with ZERO overlap!
+      // 2. Align every Track h horizontally: node-split{h} and node-head{h} share the exact same top Y!
       let trackY = TOP_Y;
       for (let h = 0; h < curNumHeads; h++) {
         const sEl = document.getElementById(`node-split${h}`);
@@ -1209,16 +1309,15 @@
         hEl.style.top = trackY + 'px';
         trackY += Math.max(sEl.offsetHeight, hEl.offsetHeight) + ROW_GAP;
       }
-      const tracksTotalH = trackY - ROW_GAP - TOP_Y;
+      const tracksTotalH = Math.max(0, trackY - ROW_GAP - TOP_Y);
       colHeights[3] = tracksTotalH;
       colHeights[4] = tracksTotalH;
 
-      // 3. Vertically center ALL other columns cleanly around the same horizontal midline for balanced visual symmetry!
+      // 3. Vertically center ALL other columns cleanly around the same horizontal midline!
       const maxColH = Math.max(...colHeights);
       const midY = TOP_Y + maxColH / 2;
-      const centerColIndices = [0, 1, 2, 5, 6, 7];
-      centerColIndices.forEach((ci) => {
-        const ids = cols[ci];
+      cols.forEach((ids, ci) => {
+        if (ci === 3 || ci === 4) return;
         let totalH = 0;
         ids.forEach((id, idx) => {
           const el = document.getElementById(id);
@@ -1234,8 +1333,31 @@
         });
       });
 
-      // 4. Sync zone banners right above their respective columns
-      const zMap = [['zb0', 0], ['zb1', 2], ['zb2', 3], ['zb3', 6]];
+      // 4. Auto-fit dashed Transformer Block frame around Nodes 3..6 (exact boundaries of 1 Transformer Block!)
+      const blockIds = ['node-q', 'node-k', 'node-v', ...splitIds, ...headIds, 'node-blend', 'node-ffn'];
+      const frame = document.getElementById('transformerBlockFrame');
+      if (frame) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        blockIds.forEach(id => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          minX = Math.min(minX, el.offsetLeft);
+          minY = Math.min(minY, el.offsetTop);
+          maxX = Math.max(maxX, el.offsetLeft + el.offsetWidth);
+          maxY = Math.max(maxY, el.offsetTop + el.offsetHeight);
+        });
+        if (Number.isFinite(minX)) {
+          frame.style.left = (minX - 28) + 'px';
+          frame.style.top = (minY - 28) + 'px';
+          frame.style.width = (maxX - minX + 56) + 'px';
+          frame.style.height = (maxY - minY + 56) + 'px';
+        }
+      }
+
+      // 5. Sync zone banners right above their respective columns
+      const outColIdx = cols.length - 1;
+      const repColIdx = repCols.length ? 7 : outColIdx;
+      const zMap = [['zb0', 0], ['zb1', 2], ['zb2', repColIdx], ['zb3', outColIdx]];
       zMap.forEach(([zid, ci]) => {
         const z = document.getElementById(zid);
         if (z && colX[ci] !== undefined) z.style.left = colX[ci] + 'px';
@@ -1262,11 +1384,13 @@
       const vp = document.getElementById('viewport').getBoundingClientRect();
       const splitIds = Array.from({ length: curNumHeads }, (_, h) => `node-split${h}`);
       const headIds = Array.from({ length: curNumHeads }, (_, h) => `node-head${h}`);
+      const repIds = Array.from({ length: curNumLayers }, (_, li) => `node-rep-${li}`).filter(id => document.getElementById(id));
       const map = {
         embed: ['node-text', 'node-embed'],
         qkv: ['node-embed', 'node-q', 'node-k', 'node-v'],
         attn: [...splitIds, ...headIds, 'node-blend'],
-        out: ['node-ffn', 'node-lmhead', 'node-loss']
+        repeat: ['node-ffn', ...(repIds.length ? repIds : ['node-lmhead']), 'node-lmhead'],
+        out: ['node-lmhead', 'node-loss']
       };
       const box = getNodesBounds(map[z] || map.embed);
       const sc = Math.min((vp.width - 20) / box.w, (vp.height - 20) / box.h, 1.05);
@@ -1280,11 +1404,12 @@
       const vp = document.getElementById('viewport').getBoundingClientRect();
       const splitIds = Array.from({ length: curNumHeads }, (_, h) => `node-split${h}`);
       const headIds = Array.from({ length: curNumHeads }, (_, h) => `node-head${h}`);
-      const allIds = ['node-text', 'node-embed', 'node-q', 'node-k', 'node-v', ...splitIds, ...headIds, 'node-blend', 'node-ffn', 'node-lmhead', 'node-loss'];
+      const repIds = Array.from({ length: curNumLayers }, (_, li) => `node-rep-${li}`).filter(id => document.getElementById(id));
+      const allIds = ['node-text', 'node-embed', 'node-q', 'node-k', 'node-v', ...splitIds, ...headIds, 'node-blend', 'node-ffn', ...repIds, 'node-lmhead', 'node-loss'];
       const box = getNodesBounds(allIds);
       box.h += 65; // room for bottom backprop bus
       const sc = Math.min((vp.width - 20) / box.w, (vp.height - 20) / box.h, 1.0);
-      view.scale = Math.max(0.16, sc);
+      view.scale = Math.max(0.14, sc);
       view.x = (vp.width - box.w * view.scale) / 2 - box.x * view.scale;
       view.y = (vp.height - box.h * view.scale) / 2 - box.y * view.scale;
       applyTransform();
@@ -1293,17 +1418,26 @@
     function zoomBy(f) {
       const vp = document.getElementById('viewport').getBoundingClientRect();
       const cx = vp.width / 2, cy = vp.height / 2;
-      const ns = Math.max(0.26, Math.min(1.75, view.scale * f));
+      const ns = Math.max(0.14, Math.min(1.75, view.scale * f));
       view.x = cx - (cx - view.x) * (ns / view.scale);
       view.y = cy - (cy - view.y) * (ns / view.scale);
       view.scale = ns; applyTransform();
     }
 
-    function cssVar(n, fb) { return (getComputedStyle(document.documentElement).getPropertyValue(n) || '').trim() || fb; }
+    const THEME_COLOR_CACHE = {};
+    function refreshThemeCache() {
+      const cs = getComputedStyle(document.documentElement);
+      ['--primary', '--chart-1', '--chart-2', '--chart-3', '--chart-4', '--success', '--warning', '--error', '--content', '--muted-foreground'].forEach(k => {
+        THEME_COLOR_CACHE[k] = (cs.getPropertyValue(k) || '').trim();
+      });
+    }
+    refreshThemeCache();
+    function cssVar(n, fb) { return THEME_COLOR_CACHE[n] || fb; }
 
     function toggleTheme() {
       const isLight = document.documentElement.classList.toggle('light');
       document.getElementById('themeBtn').textContent = isLight ? '🌙' : '☀️';
+      refreshThemeCache();
       drawLossChart();
       drawWires();
     }
@@ -1361,18 +1495,20 @@
           html += `<text x="${Math.round((sx + ex) / 2)}" y="${botY - 12}" text-anchor="middle" fill="${busCol}" font-size="14" font-weight="700">${msg}</text>`;
           return;
         }
-        let d = '', lx = 0, ly = 0;
+        let d = '', lx = 0, ly = 0, arrow = '';
         if (w.vertical) {
           const sx = ax + aw / 2, sy = ay + ah, ex = bx + bw / 2, ey = by;
           d = `M ${sx} ${sy} C ${sx} ${(sy + ey) / 2}, ${ex} ${(sy + ey) / 2}, ${ex} ${ey}`;
+          lx = (sx + ex) / 2 + 8; ly = (sy + ey) / 2;
+          arrow = `<polygon points="${ex},${ey} ${ex-5},${ey-9} ${ex+5},${ey-9}" fill="${col}" />`;
         } else {
           const sx = ax + aw, sy = ay + ah / 2, ex = bx, ey = by + bh / 2;
           const dx = Math.max(36, Math.abs(ex - sx) * 0.48);
           d = `M ${sx} ${sy} C ${sx + dx} ${sy}, ${ex - dx} ${ey}, ${ex} ${ey}`;
           lx = (sx + ex) / 2; ly = (sy + ey) / 2 - 7;
+          arrow = `<polygon points="${ex},${ey} ${ex-9},${ey-5} ${ex-9},${ey+5}" fill="${col}" />`;
         }
-        html += `<path d="${d}" fill="none" stroke="${col}" stroke-width="2.5" opacity="0.28" />`;
-        html += `<path d="${d}" fill="none" stroke="${col}" stroke-width="2.3" opacity="0.92" class="wire-flow" />`;
+        html += `<path d="${d}" fill="none" stroke="${col}" stroke-width="2.2" opacity="0.88" class="wire-flow" />${arrow}`;
         if (w.label) html += `<text x="${lx}" y="${ly}" text-anchor="middle" fill="${col}" font-size="11" font-weight="700">${w.label}</text>`;
       });
       svg.innerHTML = html;
@@ -1392,21 +1528,24 @@
         dg = { type: 'pan', sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y };
         vp.classList.add('panning'); vp.setPointerCapture(e.pointerId);
       });
+      let wireDragRaf = 0;
       vp.addEventListener('pointermove', e => {
         if (!dg) return;
+        markInteracting();
         if (dg.type === 'pan') { view.x = dg.ox + (e.clientX - dg.sx); view.y = dg.oy + (e.clientY - dg.sy); applyTransform(); }
         else {
           if (Math.hypot(e.clientX - dg.sx, e.clientY - dg.sy) > 8) userDraggedNodes = true;
           dg.el.style.left = Math.round(dg.ol + (e.clientX - dg.sx) / view.scale) + 'px';
           dg.el.style.top = Math.round(dg.ot + (e.clientY - dg.sy) / view.scale) + 'px';
-          drawWires();
+          if (!wireDragRaf) wireDragRaf = requestAnimationFrame(() => { wireDragRaf = 0; drawWires(); });
         }
       });
       vp.addEventListener('pointerup', () => { dg = null; vp.classList.remove('panning'); });
       vp.addEventListener('wheel', e => {
         e.preventDefault();
+        markInteracting();
         const r = vp.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-        const ns = Math.max(0.26, Math.min(1.75, view.scale * (e.deltaY < 0 ? 1.1 : 0.91)));
+        const ns = Math.max(0.14, Math.min(1.75, view.scale * (e.deltaY < 0 ? 1.1 : 0.91)));
         view.x = mx - (mx - view.x) * (ns / view.scale);
         view.y = my - (my - view.y) * (ns / view.scale);
         view.scale = ns; applyTransform();
@@ -1444,27 +1583,32 @@
     }
 
     function renderCompactMat(mat, rowLabels = null, hlRow = -1, colOffset = 0, compact = false, customColHeaders = null) {
-      if (!mat || !mat.length) return `<div class="text-xs text-[var(--muted-foreground)]">等待模型初始化...</div>`;
+      if (!mat || !mat.length) return `<div class="mg-lbl">等待模型初始化...</div>`;
       const C = mat[0].length;
       const lblW = compact ? '38px' : '42px';
       const minCellW = compact ? '38px' : '40px';
-      let header = `<div class="grid gap-0.5 text-[10px] font-mono text-[var(--muted-foreground)] text-center" style="grid-template-columns:${rowLabels ? lblW + ' ' : ''}repeat(${C}, minmax(${minCellW}, 1fr))">
-        ${rowLabels ? '<div></div>' : ''}${Array.from({ length: C }, (_, c) => `<div>${customColHeaders ? customColHeaders[c] : ('d' + (colOffset + c))}</div>`).join('')}
-      </div>`;
-      return header + mat.map((row, r) => {
+      const tpl = `grid-template-columns:${rowLabels ? lblW + ' ' : ''}repeat(${C}, minmax(${minCellW}, 1fr))`;
+      let out = `<div class="mg-hdr" style="${tpl}">${rowLabels ? '<div></div>' : ''}`;
+      for (let c = 0; c < C; c++) out += `<div>${customColHeaders ? customColHeaders[c] : ('d' + (colOffset + c))}</div>`;
+      out += '</div>';
+      for (let r = 0; r < mat.length; r++) {
+        const row = mat[r];
         const isHl = r === hlRow;
         const lbl = rowLabels ? (rowLabels[r] || '') : '';
         const is3dRow = lbl.startsWith('🧊');
-        return `<div class="grid gap-0.5 items-center" style="grid-template-columns:${rowLabels ? lblW + ' ' : ''}repeat(${C}, minmax(${minCellW}, 1fr))">
-          ${rowLabels ? `<div class="text-[10.5px] font-mono truncate ${isHl ? 'font-bold text-[var(--primary)]' : (is3dRow ? 'font-bold text-cyan-300' : 'text-[var(--muted-foreground)]')}">${escapeHtml(lbl)}</div>` : ''}
-          ${row.map(v => {
-            const bg = is3dRow
-              ? (v >= 0 ? 'rgba(6,182,212,0.22)' : 'rgba(168,85,247,0.18)')
-              : (v >= 0 ? 'rgba(59,130,246,0.18)' : 'rgba(239,68,68,0.16)');
-            return `<div class="n-cell" style="background:${bg};${isHl ? 'border-color:var(--primary);font-weight:700;' : (is3dRow ? 'border-color:rgba(34,211,238,0.55);' : '')}">${v.toFixed(2)}</div>`;
-          }).join('')}
-        </div>`;
-      }).join('');
+        out += `<div class="mg-row" style="${tpl}">`;
+        if (rowLabels) {
+          const lcls = isHl ? 'mg-lbl mg-lbl-hl' : (is3dRow ? 'mg-lbl mg-lbl-3d' : 'mg-lbl');
+          out += `<div class="${lcls}">${escapeHtml(lbl)}</div>`;
+        }
+        for (let c = 0; c < C; c++) {
+          const v = row[c];
+          const ccls = (is3dRow ? (v >= 0 ? 'n-cell nc-3dp' : 'n-cell nc-3dn') : (v >= 0 ? 'n-cell nc-pos' : 'n-cell nc-neg')) + (isHl ? ' nc-hl' : '');
+          out += `<div class="${ccls}">${v.toFixed(2)}</div>`;
+        }
+        out += '</div>';
+      }
+      return out;
     }
 
     // =========================================================================
@@ -1788,6 +1932,20 @@
       }
     }
 
+    async function selectInspectLayer(li) {
+      inspectLayerIdx = li;
+      await runProbe(true);
+      showToast(`已切换左侧虚线大框解剖：Transformer 第 ${li + 1} / ${curNumLayers} 层！`);
+    }
+
+    async function quickSet8Layers() {
+      ['cfgLayers', 'trLayers'].forEach(id => { const el = document.getElementById(id); if (el) el.value = '8'; });
+      syncArchControls('node2');
+      await initModel();
+      setTimeout(() => focusZone('repeat'), 260);
+      showToast('已切换为 8 层 Transformer！画布中间已完整画出 8 遍重复的 Transformer 块！');
+    }
+
     function debouncedProbe() { clearTimeout(probeTimer); probeTimer = setTimeout(() => runProbe(true), 220); }
     function pickFocusRow(r) { focusRowIdx = r; if (lastProbe) renderProbe(lastProbe); }
 
@@ -1795,7 +1953,7 @@
       const text = document.getElementById('probeInput').value.trim() || '椅子';
       try {
         const r = await api('/api/model/inspect_forward', {
-          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ text, mode_3d: mode3d })
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ text, mode_3d: mode3d, inspect_layer: inspectLayerIdx })
         });
         lastProbe = r;
         if (focusRowIdx >= r.tokens.length) focusRowIdx = r.tokens.length - 1;
@@ -1809,19 +1967,62 @@
       const D = r.d_model, V = r.vocab_size, dff = r.d_ff;
       const H = r.n_heads, dh = r.d_head;
       curNumHeads = H;
+      curNumLayers = r.n_layers || 2;
+      inspectLayerIdx = r.inspect_layer || 0;
       const lbls = r.tokens.map(t => t.replace('<BOS>', 'BOS'));
 
-      // Update Top Domino Matrix Shape Relay Bar (explicitly marking RMSNorm & Softmax!)
+      // Update Dashed Transformer Block Banner & Render ALL L Repeated Transformer Block Cards!
+      const bannerEl = document.getElementById('transformerBlockBanner');
+      if (bannerEl) {
+        bannerEl.textContent = `🔁 单个 Transformer 块（正在解剖第 ${inspectLayerIdx + 1} / ${curNumLayers} 层）— 整个虚线框里的全套流程会原封不动重复 ${curNumLayers} 遍（每层权重各自独立）！`;
+      }
+      const repContainer = document.getElementById('dynamicRepeatLayers');
+      if (repContainer && r.layer_outputs) {
+        let repHtml = '';
+        r.layer_outputs.forEach((lo, li) => {
+          const isCur = li === inspectLayerIdx;
+          const borderCol = isCur ? 'var(--primary)' : 'var(--chart-4)';
+          const hdrBg = isCur ? 'rgba(59,130,246,0.18)' : 'rgba(167,139,250,0.10)';
+          repHtml += `
+            <div id="node-rep-${li}" class="node-card" style="left:2900px; top:${40 + li * 250}px; width:310px; border-color:${borderCol};">
+              <div class="node-header" data-drag="node-rep-${li}" style="background:${hdrBg}">
+                <span class="font-bold text-xs" style="color:${borderCol}">🧱 Transformer 第 ${li + 1} / ${curNumLayers} 层</span>
+                <span class="shape-tag">${isCur ? '🔍 左侧解剖中' : `W⁽${li+1}⁾独立`}</span>
+              </div>
+              <div class="node-body" style="gap:6px;">
+                <div style="font-size:10.5px;font-family:ui-monospace,monospace;padding:5px 7px;border-radius:8px;background:var(--content);border:1px solid var(--border);line-height:1.45;color:var(--muted-foreground);">
+                  <div>① RMSNorm① → <strong>Q/K/V</strong> 拆 ${H} 头 → Mask+Softmax①</div>
+                  <div>② Concat @ <strong>W<sub>O</sub><sup>(${li+1})</sup></strong> + 残差① → RMSNorm②</div>
+                  <div>③ <strong>SwiGLU<sup>(${li+1})</sup></strong> + 残差② → 输出 <strong>H<sup>(${li+1})</sup> [${S}×${D}]</strong></div>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;font-family:ui-monospace,monospace;color:var(--muted-foreground);">
+                  <span>独立参数 W<sub>Q</sub><sup>(${li+1})</sup>=[${lo.wq_fp.join(', ')}...]</span>
+                  <span style="color:var(--success)">Δ=${lo.delta}</span>
+                </div>
+                <details style="font-size:10.5px;background:var(--content);border:1px solid var(--border);border-radius:6px;padding:4px 6px;">
+                  <summary style="cursor:pointer;font-family:ui-monospace,monospace;color:var(--foreground);">📊 查看本层输出 H<sup>(${li+1})</sup> 真实小数</summary>
+                  <div style="margin-top:4px;overflow-x:auto;">${renderCompactMat(lo.h_preview, lbls.slice(0, lo.h_preview.length), -1, 0, true)}</div>
+                </details>
+                <button onclick="selectInspectLayer(${li})" class="mini-btn ${isCur ? 'active' : ''}" style="width:100%;">
+                  ${isCur ? '✅ 当前正在左侧虚线大框里解剖这层' : `🔍 在左侧大框展开解剖第 ${li + 1} 层`}
+                </button>
+              </div>
+            </div>`;
+        });
+        repContainer.innerHTML = repHtml;
+      }
+
+      // Update Top Domino Matrix Shape Relay Bar (explicitly showing L repeated Transformer blocks!)
       document.getElementById('relaySteps').innerHTML = [
-        ['node-text', `1. 分词 [${S}]`, 'var(--chart-1)'],
-        ['node-embed', `2. X→RMSNorm① [${S}×${D}]`, 'var(--chart-2)'],
-        ['node-q', `3. Q/K/V [${S}×${D}]`, 'var(--primary)'],
-        ['node-split0', `3S. ✂切${H}头 (${H*3}张)`, 'var(--chart-1)'],
-        ['node-head0', `4. Q@Kᵀ→Mask(-∞)→Softmax①→Y`, 'var(--success)'],
-        ['node-blend', `5. Concat→W_O→RMSNorm②`, 'var(--success)'],
-        ['node-ffn', `6. SwiGLU→RMSNorm③`, 'var(--chart-4)'],
-        ['node-lmhead', `7. Logits→Softmax② [${S}×${V}]`, 'var(--success)'],
-        ['node-loss', `8. 反传 / 生成`, 'var(--warning)']
+        ['node-text', `1. 入口 [${S}]`, 'var(--chart-1)'],
+        ['node-embed', `2. X [${S}×${D}]`, 'var(--chart-2)'],
+        ['node-q', `3. Q/K/V`, 'var(--primary)'],
+        ['node-head0', `4. ${H}头注意力`, 'var(--success)'],
+        ['node-blend', `5. Concat→W_O`, 'var(--success)'],
+        ['node-ffn', `6. SwiGLU`, 'var(--chart-4)'],
+        ['node-rep-0', `🔁 ×${curNumLayers}层重复`, 'var(--chart-4)'],
+        ['node-lmhead', `7. RMSNorm③→输出头`, 'var(--success)'],
+        ['node-loss', `8. 3D/文字与训练`, 'var(--warning)']
       ].map(([nid, label, col], idx) =>
         `${idx > 0 ? '<span class="text-[var(--muted-foreground)]">→</span>' : ''}<button onclick="focusNode('${nid}')" class="relay-chip" style="color:${col}">${label}</button>`
       ).join('');

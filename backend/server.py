@@ -147,6 +147,7 @@ class TrainStartReq(BaseModel):
 class InspectForwardReq(BaseModel):
     text: str
     mode_3d: str = "3d_in_out"  # "text_only" | "3d_in_out" | "text_to_3d"
+    inspect_layer: int = 0
 
 
 class Select3DReq(BaseModel):
@@ -516,19 +517,46 @@ async def inspect_forward(req: InspectForwardReq):
             token_types = ["text"] * len(txt_tokens)
             ids_full = ids
 
-        blk0 = STATE.model.layers[0]
+        n_layers_cur = len(STATE.model.layers)
+        insp_li = max(0, min(n_layers_cur - 1, int(req.inspect_layer)))
         B_sz, T_cur, D_cur = x_emb.shape
+        cos, sin = STATE.model._get_rope(0, T_cur, device)
+        cap_d = min(STATE.model.cfg.d_model, 32)
+        def to_list_2d(t: torch.Tensor, rmax: int, cmax: int):
+            sub = t[:rmax, :cmax].float().cpu().tolist()
+            return [[round(v, 2) for v in row] for row in sub]
 
-        # RMSNorm 1 (before Attention)
-        rms1_vals = torch.sqrt(x_emb[0].pow(2).mean(dim=-1) + 1e-6).float().cpu().tolist()
-        x_n1 = blk0.norm1(x_emb)
+        # Run ALL L Transformer layers sequentially, capturing EVERY layer's real output H^(k) and independent W_Q^(k) fingerprint!
+        h_iter = x_emb
+        x_in_insp = x_emb
+        layer_outputs = []
+        attn_w = None
+        for li, blk in enumerate(STATE.model.layers):
+            if li == insp_li:
+                x_in_insp = h_iter
+            prev_h = h_iter
+            h_iter, _, aw_li = blk(h_iter, cos, sin, past_kv=None, return_attn=(li == n_layers_cur - 1))
+            if aw_li is not None:
+                attn_w = aw_li
+            delta_norm = float((h_iter - prev_h).pow(2).mean().sqrt().item())
+            wq_fp = [round(float(v), 2) for v in blk.attn.w_q.weight[:2, 0].float().cpu().tolist()]
+            layer_outputs.append({
+                "layer": li,
+                "delta": round(delta_norm, 3),
+                "wq_fp": wq_fp,
+                "h_preview": to_list_2d(h_iter[0], min(T_cur, 6), min(cap_d, 8)),
+            })
+
+        # Detailed dissection of the currently selected Transformer layer (insp_li)!
+        blk0 = STATE.model.layers[insp_li]
+        rms1_vals = torch.sqrt(x_in_insp[0].pow(2).mean(dim=-1) + 1e-6).float().cpu().tolist()
+        x_n1 = blk0.norm1(x_in_insp)
         q0 = blk0.attn.w_q(x_n1)[0]  # [T, D]
         k0 = blk0.attn.w_k(x_n1)[0]
         v0 = blk0.attn.w_v(x_n1)[0]
 
-        cos, sin = STATE.model._get_rope(0, T_cur, device)
         attn_delta0, _, attn_w0 = blk0.attn(x_n1, cos, sin, return_attn=True)
-        x_mid0 = (x_emb + attn_delta0)[0]
+        x_mid0 = (x_in_insp + attn_delta0)[0]
 
         # Explicit per-head split -> Q_h @ K_h^T / sqrt(d_k) -> Mask(-inf) -> Softmax -> Y_h -> Concat
         H_cur = blk0.attn.n_heads
@@ -547,15 +575,16 @@ async def inspect_forward(req: InspectForwardReq):
 
         # RMSNorm 2 (before SwiGLU FFN) + Gate / Up / Gate*Up / FFN_down
         rms2_vals = torch.sqrt(x_mid0.pow(2).mean(dim=-1) + 1e-6).float().cpu().tolist()
-        x_n2_0 = blk0.norm2(x_emb + attn_delta0)
+        x_n2_0 = blk0.norm2(x_in_insp + attn_delta0)
         ffn_gate0 = torch.nn.functional.silu(blk0.ffn.w_gate(x_n2_0))[0]
         ffn_up0 = blk0.ffn.w_up(x_n2_0)[0]
         ffn_mid0 = ffn_gate0 * ffn_up0
         ffn_down0 = blk0.ffn.w_down(ffn_mid0)
 
-        h_raw_b, h_norm_b, logits, attn_w = STATE.model.forward_embeds(x_emb, return_attn=True)
-        h_raw0 = h_raw_b[0]
+        h_raw0 = h_iter[0]
         rms3_vals = torch.sqrt(h_raw0.pow(2).mean(dim=-1) + 1e-6).float().cpu().tolist()
+        h_norm_b = STATE.model.final_norm(h_iter)
+        logits = STATE.model.lm_head(h_norm_b)
         h_out = h_norm_b[0]  # [T, D]
 
         # Native 3D Output Decoding: H_3d [6 x D] @ W_3d_out [D x 6] -> Pred3D [6 x 6]!
@@ -613,11 +642,7 @@ async def inspect_forward(req: InspectForwardReq):
         logits_mat = [[round(float(logits[0, t, cid].item()), 2) for cid in top6_col_ids] for t in range(probs_all.size(0))]
         probs_mat = [[round(float(probs_all[t, cid].item()), 3) for cid in top6_col_ids] for t in range(probs_all.size(0))]
 
-        cap_d = min(STATE.model.cfg.d_model, 32)
         wtok_top6_t = STATE.model.lm_head.weight[top6_col_ids, :cap_d].T  # [cap_d, 6]
-        def to_list_2d(t: torch.Tensor, rmax: int, cmax: int):
-            sub = t[:rmax, :cmax].float().cpu().tolist()
-            return [[round(v, 2) for v in row] for row in sub]
 
         wq_t = blk0.attn.w_q.weight.T
         wk_t = blk0.attn.w_k.weight.T
@@ -638,6 +663,8 @@ async def inspect_forward(req: InspectForwardReq):
         "d_ff": STATE.model.cfg.d_ff,
         "n_heads": STATE.model.cfg.n_heads,
         "n_layers": STATE.model.cfg.n_layers,
+        "inspect_layer": insp_li,
+        "layer_outputs": layer_outputs,
         "vocab_size": STATE.model.cfg.vocab_size,
         "rms1_vals": [round(v, 3) for v in rms1_vals],
         "rms2_vals": [round(v, 3) for v in rms2_vals],
