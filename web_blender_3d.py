@@ -55,12 +55,31 @@ def run_blender_script(code: str, out_dir: Path, blender_bin: str = "blender") -
         "# Reset scene cleanly before model script runs\n"
         "bpy.ops.wm.read_factory_settings(use_empty=True)\n\n"
         f"{body}\n\n"
-        "# Export real editable .blend and 360-viewable .glb\n"
+        "bpy.context.view_layer.update()\n"
+        "# Auto-assign bright studio clay materials to any untextured meshes so they pop in 3D viewer!\n"
+        "_palette = [\n"
+        "    (0.32, 0.62, 0.95, 1.0), (0.92, 0.56, 0.28, 1.0), (0.34, 0.78, 0.58, 1.0),\n"
+        "    (0.86, 0.42, 0.52, 1.0), (0.68, 0.54, 0.94, 1.0), (0.94, 0.78, 0.30, 1.0),\n"
+        "]\n"
         "meshes = [o for o in bpy.data.objects if o.type in ('MESH', 'CURVE', 'SURFACE', 'META')]\n"
         "if not meshes:\n"
         "    raise RuntimeError('脚本执行完没有创建任何 3D 网格物体')\n"
+        "for _i, _obj in enumerate(meshes):\n"
+        "    try:\n"
+        "        if hasattr(_obj.data, 'materials') and len(_obj.data.materials) == 0:\n"
+        "            _mat = bpy.data.materials.new(name=f'AutoStudioMat_{_i}')\n"
+        "            _mat.use_nodes = True\n"
+        "            _bsdf = _mat.node_tree.nodes.get('Principled BSDF')\n"
+        "            if _bsdf is not None:\n"
+        "                _bsdf.inputs['Base Color'].default_value = _palette[_i % len(_palette)]\n"
+        "                if 'Roughness' in _bsdf.inputs:\n"
+        "                    _bsdf.inputs['Roughness'].default_value = 0.42\n"
+        "            _obj.data.materials.append(_mat)\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "# Export real editable .blend and 360-viewable .glb (apply modifiers!)\n"
         f"bpy.ops.wm.save_as_mainfile(filepath={str(blend_p)!r})\n"
-        f"bpy.ops.export_scene.gltf(filepath={str(glb_p)!r}, export_format='GLB')\n"
+        f"bpy.ops.export_scene.gltf(filepath={str(glb_p)!r}, export_format='GLB', export_apply=True)\n"
         "print('BLENDER_EXPORT_OK', len(meshes))\n"
     )
     script_p.write_text(wrapper, encoding="utf-8")
@@ -114,7 +133,7 @@ def main():
     def generate_and_build(prompt: str, temperature: float, top_k: int, max_tokens: int):
         prompt = (prompt or "").strip()
         if not prompt:
-            yield "", None, None, "请输入想用 Blender 建的 3D 物体描述"
+            yield "", None, None, None, "请输入想用 Blender 建的 3D 物体描述"
             return
 
         # Auto-wrap short/Chinese prompts into our SFT Blender phrasing so it never drifts into generic Python
@@ -151,19 +170,19 @@ def main():
                 out_ids.append(tid)
                 if len(out_ids) % 8 == 0:
                     raw = prefix_str + tok.decode(out_ids, skip_special_tokens=True)
-                    yield _extract_python(raw), gr.update(), gr.update(), f"⏳ 第 {attempt}/{max_attempts} 次生成 Blender bpy 脚本中 ({len(out_ids)} tokens)..."
+                    yield _extract_python(raw), gr.update(), gr.update(), gr.update(), f"⏳ 第 {attempt}/{max_attempts} 次生成 Blender bpy 脚本中 ({len(out_ids)} tokens)..."
 
             best_code = _extract_python(prefix_str + tok.decode(out_ids, skip_special_tokens=True))
-            yield best_code, gr.update(), gr.update(), f"⚙️ 第 {attempt}/{max_attempts} 次生成完毕，正在交给真实 Blender 后台建模..."
+            yield best_code, gr.update(), gr.update(), gr.update(), f"⚙️ 第 {attempt}/{max_attempts} 次生成完毕，正在交给真实 Blender 后台建模..."
             glb_p, blend_p, log_msg = run_blender_script(best_code, out_dir)
             if glb_p:
-                yield best_code, glb_p, blend_p, log_msg
+                yield best_code, glb_p, glb_p, blend_p, log_msg
                 return
-            yield best_code, None, None, f"{log_msg}\n\n🔄 自动尝试第 {attempt + 1}/{max_attempts} 次重新生成..." if attempt < max_attempts else log_msg
+            yield best_code, None, None, None, f"{log_msg}\n\n🔄 自动尝试第 {attempt + 1}/{max_attempts} 次重新生成..." if attempt < max_attempts else log_msg
 
     def rerun_edited_code(code: str):
         glb_p, blend_p, log_msg = run_blender_script(code, out_dir)
-        return glb_p, blend_p, log_msg
+        return glb_p, glb_p, blend_p, log_msg
 
     with gr.Blocks(title=f"🧊 自研 Blender 建模大模型 ({n_params:.1f}M)") as demo:
         gr.Markdown(
@@ -181,7 +200,7 @@ def main():
                     btn_go = gr.Button("🚀 生成 bpy 代码并让 Blender 建模", variant="primary", scale=3)
                     btn_rerun = gr.Button("▶ 重新运行下方代码", scale=2)
                 with gr.Row():
-                    sl_temp = gr.Slider(0.05, 1.2, value=0.35, step=0.05, label="温度 Temp")
+                    sl_temp = gr.Slider(0.05, 1.2, value=0.45, step=0.05, label="温度 Temp")
                     sl_topk = gr.Slider(1, 60, value=30, step=1, label="Top-K")
                     sl_max = gr.Slider(256, 1400, value=900, step=64, label="最大代码 Token")
                 code_box = gr.Code(label="🐍 模型生成的真实 Blender Python (bpy) 代码（可直接手动修改后重跑！）", language="python", lines=18)
@@ -195,13 +214,19 @@ def main():
                     inputs=prompt_box,
                 )
             with gr.Column(scale=5):
-                viewer = gr.Model3D(label="🧊 真实 Blender 建模成品（360° 旋转 · 右上角下载 .glb）", height=440)
-                blend_dl = gr.File(label="💾 下载可编辑的 Blender 工程文件 (.blend)")
+                viewer = gr.Model3D(
+                    label="🧊 真实 Blender 建模成品（360° 左键旋转 · 滚轮缩放）",
+                    height=440,
+                    clear_color=[0.88, 0.91, 0.96, 1.0],
+                )
+                with gr.Row():
+                    glb_dl = gr.File(label="📦 下载 3D 模型 (.glb)")
+                    blend_dl = gr.File(label="💾 下载 Blender 工程 (.blend)")
                 log_box = gr.Textbox(label="📋 Blender 后台执行日志", lines=7)
 
-        btn_go.click(generate_and_build, [prompt_box, sl_temp, sl_topk, sl_max], [code_box, viewer, blend_dl, log_box])
-        prompt_box.submit(generate_and_build, [prompt_box, sl_temp, sl_topk, sl_max], [code_box, viewer, blend_dl, log_box])
-        btn_rerun.click(rerun_edited_code, [code_box], [viewer, blend_dl, log_box])
+        btn_go.click(generate_and_build, [prompt_box, sl_temp, sl_topk, sl_max], [code_box, viewer, glb_dl, blend_dl, log_box])
+        prompt_box.submit(generate_and_build, [prompt_box, sl_temp, sl_topk, sl_max], [code_box, viewer, glb_dl, blend_dl, log_box])
+        btn_rerun.click(rerun_edited_code, [code_box], [viewer, glb_dl, blend_dl, log_box])
 
     demo.queue().launch(server_name="0.0.0.0", server_port=args.port, share=args.share)
 
