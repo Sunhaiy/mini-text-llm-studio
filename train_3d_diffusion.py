@@ -384,8 +384,33 @@ class DiT3DFlow(nn.Module):
 # =============================================================================
 # 4. MARCHING CUBES SMOOTH 3D MESH EXTRACTION (.GLB / .OBJ + 360° TRIANGLES!)
 # =============================================================================
-def volume_to_mesh(vol_3d: np.ndarray, level: float = 0.48) -> Tuple[np.ndarray, np.ndarray]:
-    """Extract smooth watertight triangle mesh (verts [V,3], faces [F,3]) from 48^3 volume via Marching Cubes."""
+def laplacian_smooth_mesh(verts: np.ndarray, faces: np.ndarray, iterations: int = 3, lam: float = 0.45) -> np.ndarray:
+    """Fast vectorized Laplacian mesh smoothing so Marching Cubes surfaces look like smooth ceramic!"""
+    if len(verts) == 0 or len(faces) == 0 or iterations <= 0:
+        return verts
+    v = verts.astype(np.float32).copy()
+    n = len(v)
+    # Build undirected edge list from triangle faces
+    e0 = faces[:, [0, 1]]
+    e1 = faces[:, [1, 2]]
+    e2 = faces[:, [2, 0]]
+    edges = np.vstack([e0, e1, e2, e0[:, ::-1], e1[:, ::-1], e2[:, ::-1]])
+    src, dst = edges[:, 0], edges[:, 1]
+    deg = np.bincount(src, minlength=n).astype(np.float32)
+    valid = deg > 0
+    inv_deg = np.zeros(n, dtype=np.float32)
+    inv_deg[valid] = 1.0 / deg[valid]
+
+    for _ in range(iterations):
+        acc = np.zeros_like(v)
+        np.add.at(acc, src, v[dst])
+        avg = acc * inv_deg[:, None]
+        v[valid] = (1.0 - lam) * v[valid] + lam * avg[valid]
+    return v
+
+
+def volume_to_mesh(vol_3d: np.ndarray, level: float = 0.48, smooth_iters: int = 3) -> Tuple[np.ndarray, np.ndarray]:
+    """Extract smooth watertight triangle mesh (verts [V,3], faces [F,3]) from 3D volume via Marching Cubes."""
     from skimage.measure import marching_cubes
 
     vol = np.asarray(vol_3d, dtype=np.float32)
@@ -402,6 +427,8 @@ def volume_to_mesh(vol_3d: np.ndarray, level: float = 0.48) -> Tuple[np.ndarray,
     # Normalize verts from [0, R+2] -> [-1, 1]
     R = vol.shape[0]
     verts = (verts - 1.0) / max(1, R - 1) * 2.0 - 1.0
+    if smooth_iters > 0:
+        verts = laplacian_smooth_mesh(verts, faces, iterations=smooth_iters, lam=0.45)
     return verts.astype(np.float32), faces.astype(np.int32)
 
 
