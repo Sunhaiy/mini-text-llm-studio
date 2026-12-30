@@ -117,11 +117,29 @@ def main():
             yield "", None, None, "请输入想用 Blender 建的 3D 物体描述"
             return
 
-        p_ids = [BOS_ID, USER_ID] + nl + tok.encode(prompt).ids + nl + [ASST_ID] + nl
+        # Auto-wrap short/Chinese prompts into our SFT Blender phrasing so it never drifts into generic Python
+        low_p = prompt.lower()
+        if "blender" not in low_p and "bpy" not in low_p:
+            if any("\u4e00" <= ch <= "\u9fff" for ch in prompt):
+                formatted_prompt = f"用Blender Python代码建模一个3D {prompt}"
+            else:
+                formatted_prompt = f"Write a Blender Python (bpy) script to build a 3D {prompt}"
+        else:
+            formatted_prompt = prompt
+
+        # Prefix-guided decoding: lock the assistant's opening to ```python\nimport bpy\n
+        prefix_str = "```python\nimport bpy\n"
+        p_ids = (
+            [BOS_ID, USER_ID] + nl
+            + tok.encode(formatted_prompt).ids + nl
+            + [ASST_ID] + nl
+            + tok.encode(prefix_str).ids
+        )
         best_code = ""
-        for attempt in range(1, 3):
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
             out_ids = []
-            cur_t = float(temperature) if attempt == 1 else min(0.95, float(temperature) + 0.2)
+            cur_t = float(temperature) if attempt == 1 else min(0.95, float(temperature) + 0.15 * (attempt - 1))
             for tid in model.generate_stream(
                 p_ids,
                 max_new_tokens=int(max_tokens),
@@ -132,16 +150,16 @@ def main():
             ):
                 out_ids.append(tid)
                 if len(out_ids) % 8 == 0:
-                    raw = tok.decode(out_ids, skip_special_tokens=True)
-                    yield _extract_python(raw), gr.update(), gr.update(), f"⏳ 第 {attempt} 次生成 Blender bpy 脚本中 ({len(out_ids)} tokens)..."
+                    raw = prefix_str + tok.decode(out_ids, skip_special_tokens=True)
+                    yield _extract_python(raw), gr.update(), gr.update(), f"⏳ 第 {attempt}/{max_attempts} 次生成 Blender bpy 脚本中 ({len(out_ids)} tokens)..."
 
-            best_code = _extract_python(tok.decode(out_ids, skip_special_tokens=True))
-            yield best_code, gr.update(), gr.update(), f"⚙️ 第 {attempt} 次生成完毕，正在交给真实 Blender 后台建模..."
+            best_code = _extract_python(prefix_str + tok.decode(out_ids, skip_special_tokens=True))
+            yield best_code, gr.update(), gr.update(), f"⚙️ 第 {attempt}/{max_attempts} 次生成完毕，正在交给真实 Blender 后台建模..."
             glb_p, blend_p, log_msg = run_blender_script(best_code, out_dir)
             if glb_p:
                 yield best_code, glb_p, blend_p, log_msg
                 return
-            yield best_code, None, None, f"{log_msg}\n\n🔄 自动尝试第 {attempt + 1} 次重新生成..." if attempt < 2 else log_msg
+            yield best_code, None, None, f"{log_msg}\n\n🔄 自动尝试第 {attempt + 1}/{max_attempts} 次重新生成..." if attempt < max_attempts else log_msg
 
     def rerun_edited_code(code: str):
         glb_p, blend_p, log_msg = run_blender_script(code, out_dir)

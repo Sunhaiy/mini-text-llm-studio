@@ -230,9 +230,9 @@ def prepare_blender_datasets(data_dir: Path, max_pretrain_docs: int = 80000, max
     except Exception as e:
         print(f"   ⚠️ halo-blender-bpy-sft 跳过: {e}")
 
-    # 6. flytech/python-codes-25k (solid Python syntax foundation)
+    # 6. flytech/python-codes-25k (Pretrain ONLY for Python syntax — keep SFT 100% pure Blender bpy!)
     try:
-        print("⬇️ [6/6] 下载 flytech/python-codes-25k (强化 Python 语法与缩进基本功)...")
+        print("⬇️ [6/6] 下载 flytech/python-codes-25k (仅用于 Pretrain 强化 Python 语法，不混入 SFT)...")
         ds = load_dataset("flytech/python-codes-25k", split="train")
         c_py = 0
         for row in ds:
@@ -240,15 +240,8 @@ def prepare_blender_datasets(data_dir: Path, max_pretrain_docs: int = 80000, max
             out = _clean_str(row.get("output"))
             if inst and len(out) >= 30:
                 pre_texts.append(f"# {inst}\n{_strip_code_fence(out)}")
-                if c_py < 8000:
-                    sft_records.append({
-                        "conversations": [
-                            {"role": "user", "content": inst},
-                            {"role": "assistant", "content": _wrap_bpy_reply(out)},
-                        ]
-                    })
                 c_py += 1
-        print(f"   ✅ python-codes-25k: 预训练 +{c_py:,} 条, SFT +8,000 条")
+        print(f"   ✅ python-codes-25k: 仅预训练 +{c_py:,} 条 (SFT 保持 100% 纯 Blender bpy!)")
     except Exception as e:
         print(f"   ⚠️ python-codes-25k 跳过: {e}")
 
